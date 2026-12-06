@@ -181,6 +181,7 @@ export class ZigbeeEntity extends EventEmitter {
 
   // Added by me: Arye Levin
   private lastCoverActionIsMoveState = false;
+  protected propertiesToEnforce: { [key: string]: string } = {}; // {"state": "ON", "state_l2": "ON"} If the value is any different than the value, it will publish the value to that key...
   // End of Added by me: Arye Levin
 
   /**
@@ -220,7 +221,6 @@ export class ZigbeeEntity extends EventEmitter {
       const payload = deepCopy(incomingPayload);
       if (this.device && this.platform.config.powerMeterAlwaysOnDevices?.[this.device.friendly_name]) {
         this.log.info('checking for power meter device');
-        const listedPropertiesToExclude = this.platform.config.powerMeterAlwaysOnDevices?.[this.device.friendly_name] || [];
         const payloadToSendForcedOnValuesForPowerMeterOnlyDevice: Payload = {};
         let anyUpdates = false;
         // Parse the payload and update the accessory
@@ -229,20 +229,11 @@ export class ZigbeeEntity extends EventEmitter {
           if (value === undefined || value === null) return;
           if (this.bridgedDevice === undefined) return; // Typescript only check for undefined but we checked before
 
-          this.log.info(`Property map values for ${key} is ${JSON.stringify(this.propertyMap.get(key))}.`);
-          if (!listedPropertiesToExclude.length) {
-            if (this.propertyMap.get(key)?.name === 'state' && value !== 'ON') {
-              payloadToSendForcedOnValuesForPowerMeterOnlyDevice[key] = 'ON';
-              anyUpdates = true;
-              payload[key] = 'ON';
-            }
-          } else {
-            const name = this.propertyMap.get(key)?.name;
-            if ((name && listedPropertiesToExclude.includes(name)) || listedPropertiesToExclude.includes(key)) {
-              payloadToSendForcedOnValuesForPowerMeterOnlyDevice[key] = 'ON';
-              anyUpdates = true;
-              payload[key] = 'ON';
-            }
+          const valueToEnforce = this.propertiesToEnforce[key];
+          if (valueToEnforce && value !== valueToEnforce) {
+            payloadToSendForcedOnValuesForPowerMeterOnlyDevice[key] = valueToEnforce;
+            anyUpdates = true;
+            payload[key] = valueToEnforce;
           }
         });
 
@@ -2003,6 +1994,7 @@ export class ZigbeeDevice extends ZigbeeEntity {
         const listedPropertiesToExclude = platform.config.powerMeterAlwaysOnDevices[device.friendly_name] || [];
         if (!listedPropertiesToExclude.length) {
           if (names[index] === 'state') {
+            zigbeeDevice.propertiesToEnforce[properties[index]] = 'ON';
             zigbeeDevice.log.debug(
               `Device ${zigbeeDevice.en}${device.friendly_name}${db} feature ${name} property ${properties[index]} is blacklisted as being power meter always on enforced device`,
             );
@@ -2010,6 +2002,7 @@ export class ZigbeeDevice extends ZigbeeEntity {
           }
         } else {
           if (listedPropertiesToExclude.includes(name) || listedPropertiesToExclude.includes(properties[index])) {
+            zigbeeDevice.propertiesToEnforce[properties[index]] = 'ON';
             zigbeeDevice.log.debug(
               `Device ${zigbeeDevice.en}${device.friendly_name}${db} feature ${name} property ${properties[index]} is blacklisted as being power meter always on enforced device`,
             );
