@@ -220,7 +220,6 @@ export class ZigbeeEntity extends EventEmitter {
       // Added by me: Arye Levin
       const payload = deepCopy(incomingPayload);
       if (this.device && this.platform.config.powerMeterAlwaysOnDevices?.[this.device.friendly_name]) {
-        this.log.info('checking for power meter device');
         const payloadToSendForcedOnValuesForPowerMeterOnlyDevice: Payload = {};
         let anyUpdates = false;
         // Parse the payload and update the accessory
