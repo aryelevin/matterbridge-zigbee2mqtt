@@ -1479,6 +1479,22 @@
         "selectDeviceEntityFrom": "name"
       }
     },
+    "powerMeterAlwaysOnDevices": {
+      "title": "Power Meter Always On Devices",
+      "description": "You can turn a smart socket with power metering device to expose the power meter only with always on mode (The system will try its best to power on the device in case it turns off either by device itself or Zigbee2MQTT).",
+      "type": "object",
+      "uniqueItems": true,
+      "selectFrom": "name",
+      "additionalProperties": {
+        "description": "List of endpoints not to be exposed and auto-power-on for this device. Enter the endpoint name (i.e. l1, center etc) to apply.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "uniqueItems": true,
+        "selectDeviceEntityFrom": "name"
+      }
+    },
     "unregisterOnShutdown": {
       "title": "Unregister On Shutdown",
       "description": "Unregister all devices on shutdown (development only)",

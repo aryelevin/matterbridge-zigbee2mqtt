@@ -84,6 +84,7 @@ export type ZigbeePlatformConfig = BasePlatformConfig & {
   switchesOffStateCommands?: { [key: string]: { [key: string]: string } };
   publishRepeat: PublishRepeatConfig;
   separateDeviceEndpoints?: DeviceFeatureBlackList;
+  powerMeterAlwaysOnDevices: DeviceFeatureBlackList;
   // End of Added by me: Arye Levin
 };
 

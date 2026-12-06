@@ -1798,6 +1798,21 @@ export class ZigbeeDevice extends ZigbeeEntity {
     if (platform.deviceFeatureBlackList[device.friendly_name])
       zigbeeDevice.ignoreFeatures = [...zigbeeDevice.ignoreFeatures, ...platform.deviceFeatureBlackList[device.friendly_name]];
 
+    // Added by me: Arye Levin
+    // Commeneted since we want to listen to those properties and make sure they're always on...
+    // if (platform.config.powerMeterAlwaysOnDevices[device.friendly_name]) {
+    //   if (!platform.config.powerMeterAlwaysOnDevices[device.friendly_name].length) {
+    //     names.forEach((name, index) => {
+    //       if (name === 'state') {
+    //         zigbeeDevice.ignoreFeatures.push(properties[index]);
+    //       }
+    //     });
+    //   } else {
+    //     zigbeeDevice.ignoreFeatures = [...zigbeeDevice.ignoreFeatures, ...platform.deviceFeatureBlackList[device.friendly_name]];
+    //   }
+    // }
+    // End of Added by me: Arye Levin
+
     /*
     zigbeeDevice.log.debug(`Device ${zigbeeDevice.ien}${device.friendly_name}${rs}${db} - types[${types.length}]: ${debugStringify(types)}`);
     zigbeeDevice.log.debug(`Device ${zigbeeDevice.ien}${device.friendly_name}${rs}${db} - endpoints[${endpoints.length}]: ${debugStringify(endpoints)}`);
@@ -1838,6 +1853,26 @@ export class ZigbeeDevice extends ZigbeeEntity {
         zigbeeDevice.log.debug(`Device ${zigbeeDevice.en}${device.friendly_name}${db} feature ${name} property ${properties[index]} is blacklisted`);
         continue;
       }
+      // Added by me: Arye Levin
+      if (platform.config.powerMeterAlwaysOnDevices[device.friendly_name]) {
+        const listedPropertiesToExclude = platform.config.powerMeterAlwaysOnDevices[device.friendly_name] || [];
+        if (!listedPropertiesToExclude.length) {
+          if (names[index] === 'state') {
+            zigbeeDevice.log.debug(
+              `Device ${zigbeeDevice.en}${device.friendly_name}${db} feature ${name} property ${properties[index]} is blacklisted as being power meter always on enforced device`,
+            );
+            continue;
+          }
+        } else {
+          if (listedPropertiesToExclude.includes(name) || listedPropertiesToExclude.includes(properties[index])) {
+            zigbeeDevice.log.debug(
+              `Device ${zigbeeDevice.en}${device.friendly_name}${db} feature ${name} property ${properties[index]} is blacklisted as being power meter always on enforced device`,
+            );
+            continue;
+          }
+        }
+      }
+      // Ens of Added by me: Arye Levin
       if (name === 'transition') {
         zigbeeDevice.log.debug(`*Device ${zigbeeDevice.ien}${device.friendly_name}${rs}${db} transition is supported`);
         zigbeeDevice.transition = true;
