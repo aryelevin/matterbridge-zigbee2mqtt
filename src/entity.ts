@@ -219,6 +219,7 @@ export class ZigbeeEntity extends EventEmitter {
       // Added by me: Arye Levin
       const payload = deepCopy(incomingPayload);
       if (this.device && this.platform.config.powerMeterAlwaysOnDevices?.[this.device.friendly_name]) {
+        this.log.info('checking for power meter device');
         const listedPropertiesToExclude = this.platform.config.powerMeterAlwaysOnDevices?.[this.device.friendly_name] || [];
         const payloadToSendForcedOnValuesForPowerMeterOnlyDevice: Payload = {};
         let anyUpdates = false;
@@ -228,6 +229,7 @@ export class ZigbeeEntity extends EventEmitter {
           if (value === undefined || value === null) return;
           if (this.bridgedDevice === undefined) return; // Typescript only check for undefined but we checked before
 
+          this.log.info(`Porperty map values is ${JSON.stringify(this.propertyMap.get(key))}.`);
           if (!listedPropertiesToExclude.length) {
             if (this.propertyMap.get(key)?.name === 'state' && value !== 'ON') {
               payloadToSendForcedOnValuesForPowerMeterOnlyDevice[key] = 'ON';
@@ -245,6 +247,9 @@ export class ZigbeeEntity extends EventEmitter {
         });
 
         if (anyUpdates) {
+          this.log.info(
+            `Going to send forcing payload to ${CYAN}${this.device.friendly_name}${db} with payload ${JSON.stringify(payloadToSendForcedOnValuesForPowerMeterOnlyDevice)}.`,
+          );
           this.platform.publish(this.device.friendly_name, 'set', JSON.stringify(payloadToSendForcedOnValuesForPowerMeterOnlyDevice));
         }
       }
