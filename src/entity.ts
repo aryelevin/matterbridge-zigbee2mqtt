@@ -229,7 +229,7 @@ export class ZigbeeEntity extends EventEmitter {
           if (value === undefined || value === null) return;
           if (this.bridgedDevice === undefined) return; // Typescript only check for undefined but we checked before
 
-          this.log.info(`Porperty map values is ${JSON.stringify(this.propertyMap.get(key))}.`);
+          this.log.info(`Property map values for ${key} is ${JSON.stringify(this.propertyMap.get(key))}.`);
           if (!listedPropertiesToExclude.length) {
             if (this.propertyMap.get(key)?.name === 'state' && value !== 'ON') {
               payloadToSendForcedOnValuesForPowerMeterOnlyDevice[key] = 'ON';
