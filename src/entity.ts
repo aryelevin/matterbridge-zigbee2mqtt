@@ -218,6 +218,36 @@ export class ZigbeeEntity extends EventEmitter {
       // Changed by me: Arye Levin (from payload to incomingPayload)
       // Added by me: Arye Levin
       const payload = deepCopy(incomingPayload);
+      if (this.device && this.platform.config.powerMeterAlwaysOnDevices?.[this.device.friendly_name]) {
+        const listedPropertiesToExclude = this.platform.config.powerMeterAlwaysOnDevices?.[this.device.friendly_name] || [];
+        const payloadToSendForcedOnValuesForPowerMeterOnlyDevice: Payload = {};
+        let anyUpdates = false;
+        // Parse the payload and update the accessory
+        Object.entries(payload).forEach(([key, value]) => {
+          // Skip null and undefined values
+          if (value === undefined || value === null) return;
+          if (this.bridgedDevice === undefined) return; // Typescript only check for undefined but we checked before
+
+          if (!listedPropertiesToExclude.length) {
+            if (this.propertyMap.get(key)?.name === 'state' && value !== 'ON') {
+              payloadToSendForcedOnValuesForPowerMeterOnlyDevice[key] = 'ON';
+              anyUpdates = true;
+              payload[key] = 'ON';
+            }
+          } else {
+            const name = this.propertyMap.get(key)?.name;
+            if ((name && listedPropertiesToExclude.includes(name)) || listedPropertiesToExclude.includes(key)) {
+              payloadToSendForcedOnValuesForPowerMeterOnlyDevice[key] = 'ON';
+              anyUpdates = true;
+              payload[key] = 'ON';
+            }
+          }
+        });
+
+        if (anyUpdates) {
+          this.platform.publish(this.device.friendly_name, 'set', JSON.stringify(payloadToSendForcedOnValuesForPowerMeterOnlyDevice));
+        }
+      }
       // End of Added by me: Arye Levin
       // Check if the message is a duplicate that can be ingored cause only linkquality and last_seen have changed (action is always passed)
       const now = Date.now();
@@ -1982,7 +2012,7 @@ export class ZigbeeDevice extends ZigbeeEntity {
           }
         }
       }
-      // Ens of Added by me: Arye Levin
+      // End of Added by me: Arye Levin
       if (name === 'transition') {
         zigbeeDevice.log.debug(`*Device ${zigbeeDevice.ien}${device.friendly_name}${rs}${db} transition is supported`);
         zigbeeDevice.transition = true;
