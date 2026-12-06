@@ -1,9 +1,9 @@
 # <img src="https://matterbridge.io/assets/matterbridge.svg" alt="Matterbridge Logo" width="64px" height="64px">&nbsp;&nbsp;&nbsp;Matterbridge zigbee2mqtt plugin changelog
 
 [![npm version](https://img.shields.io/npm/v/matterbridge-zigbee2mqtt.svg)](https://www.npmjs.com/package/matterbridge-zigbee2mqtt)
-[![npm downloads](https://img.shields.io/npm/dt/matterbridge-zigbee2mqtt.svg)](https://www.npmjs.com/package/matterbridge-zigbee2mqtt)
+[![npm downloads](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Luligu/1c0a73ff2310197a1fe370ae884dad54/raw/npm-zigbee2mqtt.json)](https://www.npmjs.com/package/matterbridge-zigbee2mqtt)
 [![Docker Version](https://img.shields.io/docker/v/luligu/matterbridge/latest?label=docker%20version)](https://hub.docker.com/r/luligu/matterbridge)
-[![Docker Pulls](https://img.shields.io/docker/pulls/luligu/matterbridge?label=docker%20pulls)](https://hub.docker.com/r/luligu/matterbridge)
+[![Docker Pulls](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Luligu/b21088ab9c9f2b119b42c33f0fef218d/raw/docker.json)](https://hub.docker.com/r/luligu/matterbridge)
 ![Node.js CI](https://github.com/Luligu/matterbridge-zigbee2mqtt/actions/workflows/build.yml/badge.svg)
 ![CodeQL](https://github.com/Luligu/matterbridge-zigbee2mqtt/actions/workflows/codeql.yml/badge.svg)
 [![codecov](https://codecov.io/gh/Luligu/matterbridge-zigbee2mqtt/branch/main/graph/badge.svg)](https://codecov.io/gh/Luligu/matterbridge-zigbee2mqtt)
@@ -28,6 +28,174 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 If you like this project and find it useful, please consider giving it a star on [GitHub](https://github.com/Luligu/matterbridge-zigbee2mqtt) and sponsoring it.
 
 <a href="https://www.buymeacoffee.com/luligugithub"><img src="https://matterbridge.io/assets/bmc-button.svg" alt="Buy me a coffee" width="120"></a>
+
+---
+
+## [3.3.3] - 2026-11-29
+
+### Changed
+
+- [package]: Bump `node-ansi-logger` to v.3.3.3.
+- [package]: Bump `node-persist-manager` to v.2.1.3.
+- [package]: Bump `@types/node` to v.26.6.11.
+- [package]: Bump `@vitest/coverage-v8` to v.5.1.2.
+- [package]: Bump `oxfmt` to v.0.80.0.
+- [package]: Bump `oxlint` to v.1.95.0.
+- [package]: Bump `oxlint-tsgolint` to v.7.0.2009.
+- [package]: Bump `vitest` to v.5.1.2.
+- [agents]: Update `.agents/rules/chip-tests.instructions.md`, `.claude/rules/chip-tests/chip-tests.instructions.md` and `.github/instructions/chip-tests/chip-tests.instructions.md` to v.1.0.1.
+- [config]: Remove `.github/agents/matterbridge.agent.md`.
+- [config]: Update `.oxlintrc.json` to v.1.2.1.
+- [agents]: Update `AGENTS.md` to v.1.0.12.
+- [config]: Update `SHARED-AGENTS.md` to v.1.0.0.
+- [scripts]: Update `scripts/downloads.mjs` to v.2.3.0: show the total downloads of the last 18 months and the all time total since the package creation after Min and Max.
+- [scripts]: Add `scripts/badges.mjs` v.1.0.0 and the `Update badges` workflow: write the all time npm downloads of the package to the `npm-zigbee2mqtt.json` endpoint badge in a gist every day.
+- [scripts]: Update `scripts/prepublish-clean.mjs` to v.2.2.1.
+- [config]: Update `src/entity.ts`.
+- [config]: Add `.github/agents/matterbridge-no-delegate.agent.md` v.1.0.0.
+- [config]: Add `.github/agents/matterbridge-orchestrator.agent.md` v.1.0.1.
+
+### Fixed
+
+- [zigbee2mqtt]: Support friendly names containing `/` (e.g. `kitchen/light`): state and availability messages on nested topics now reach the right device or group instead of being dropped as unknown. Thanks Axothic (https://github.com/Luligu/matterbridge-zigbee2mqtt/pull/180).
+- [light]: Skip the brightness and color of a payload with state OFF also during the 2s no update window after a command. A light that fades out (e.g. Philips Hue) reports a mid-fade brightness right after an off, which became the level it was turned back on at. Thanks 0ip (https://github.com/Luligu/matterbridge-zigbee2mqtt/pull/181).
+- [light]: Send the stored `currentLevel` unchanged as brightness when turning on a light that was off. It was scaled to 255, so each off/on cycle raised the brightness by one step. Thanks 0ip (https://github.com/Luligu/matterbridge-zigbee2mqtt/pull/181).
+
+<a href="https://www.buymeacoffee.com/luligugithub"><img src="https://matterbridge.io/assets/bmc-button.svg" alt="Buy me a coffee" width="80"></a>
+
+## [3.3.2] - 2026-11-14
+
+### Breaking changes
+
+- [matterbridge]: Require Matterbridge v.3.11.2 for valve support.
+
+### Added
+
+- [entities]: Add binary valveList and pumpList switch overrides, with attribute subscriptions for local and controller changes, feedback-driven valve state and timed physical OFF publishing.
+- [config]: Remove duplicate modifiers at startup, keeping the first entry and reporting an error snackbar.
+- [agents]: Add support for Bionic / LM Studio local agents.
+
+### Changed
+
+- [package]: Bump `@vitest/coverage-v8` to v.5.1.0.
+- [package]: Bump `oxfmt` to v.0.78.0.
+- [package]: Bump `oxlint` to v.1.93.0.
+- [package]: Bump `oxlint-tsgolint` to v.7.0.2007.
+- [package]: Bump `vitest` to v.5.1.0.
+- [agents]: Update `.agents/README.md` to v.1.0.6.
+- [agents]: Update `.agents/rules/chip-tests.instructions.md`, `.claude/rules/chip-tests/chip-tests.instructions.md` and `.github/instructions/chip-tests/chip-tests.instructions.md` to v.1.0.1.
+- [agents]: Update `.agents/rules/matterbridge.instructions.md`, `.claude/rules/matterbridge/matterbridge.instructions.md` and `.github/instructions/matterbridge/matterbridge.instructions.md` to v.1.0.4.
+- [agents]: Update `.agents/rules/plugin-frontend.instructions.md`, `.claude/rules/plugin-frontend/plugin-frontend.instructions.md` and `.github/instructions/plugin-frontend/plugin-frontend.instructions.md` to v.1.0.3.
+- [agents]: Update `.agents/rules/testing.instructions.md`, `.claude/rules/testing/testing.instructions.md` and `.github/instructions/testing/testing.instructions.md` to v.1.0.8.
+- [agents]: Update `.agents/skills/verify-agent-context/SKILL.md`, `.claude/skills/verify-agent-context/SKILL.md` and `.github/skills/verify-agent-context/SKILL.md` to v.1.0.6.
+- [agents]: Update `.antigravity/settings.json` to v.1.0.6.
+- [agents]: Update `.claude/settings.json` to v.1.0.12.
+- [codex]: Update `.codex/config.toml` to v.1.0.8.
+- [codex]: Update `.codex/rules/default.rules` to v.1.0.8.
+- [workflows]: Update `.github/workflows/build.yml` to v.2.0.8.
+- [workflows]: Update `.github/workflows/codecov.yml` to v.2.0.8.
+- [workflows]: Update `.github/workflows/codeql.yml` to v.2.0.0.
+- [workflows]: Update `.github/workflows/publish.yml` to v.2.0.7.
+- [config]: Update `.gitignore` to v.1.0.5.
+- [config]: Update `.oxfmtrc.json` to v.1.2.0.
+- [config]: Update `.oxlintrc.json` to v.1.2.0.
+- [vscode]: Update `.vscode/settings.json` to v.1.0.21.
+- [agents]: Update `AGENTS.md` to v.1.0.12.
+- [config]: Update `SHARED-AGENTS.md` to v.1.0.0.
+- [config]: Update `vitest.config.ts` to v.2.0.9.
+- [package]: Bump `node-ansi-logger` to v.3.3.2.
+- [package]: Bump `node-persist-manager` to v.2.1.2.
+- [vscode]: Update `.vscode/extensions.json` to v.1.0.6.
+- [styleguide]: Update `STYLEGUIDE.md` to v.1.1.1.
+- [config]: Update `vitest/zigbee2mqtt.test.ts`.
+
+<a href="https://www.buymeacoffee.com/luligugithub"><img src="https://matterbridge.io/assets/bmc-button.svg" alt="Buy me a coffee" width="80"></a>
+
+## [3.3.1] - 2026-10-31
+
+### Added
+
+- [test]: Add module tests to reach 100% statement, branch, function and line coverage.
+- [test]: Add Zigbee2MQTT tests to reach 100% statement, branch, function and line coverage.
+- [agents]: Add `SHARED-AGENTS.md` documenting the shared agent instruction setup.
+- [toolchain]: Add `TOOLCHAIN.md` v.1.0.1 documenting the repository toolchain.
+
+### Changed
+
+- [platform]: Uniform the constructor, onStart, onConfigure, onShutdown and onChangeLoggerLevel log messages.
+- [module]: Refactor `src/module.ts` and bump it to v.3.2.0: use config directly, clarify timeout names and document platform state.
+- [agents]: Update the plugin frontend rules to v.1.0.2: document base paths and trailing slashes for Home Assistant Ingress.
+- [agents]: Update `.codex/config.toml` to v.1.0.6: clarify the default workspace permissions and opt-in profiles.
+- [scripts]: Update `scripts/downloads.mjs` to v.2.2.0: query an explicit date range for the last 30 days and today, marking unpublished counts as pending.
+- [scripts]: Update `scripts/git-sync-dev.mjs` to v.2.1.0: guard against overwriting remote dev commits.
+- [scripts]: Update `scripts/prepublish-clean.mjs` to v.2.2.0: remove development fields from `package.json`, preserving indentation and line endings.
+- [package]: Bump `oxfmt` to v.0.75.0.
+- [package]: Bump `oxlint` to v.1.90.0.
+- [package]: Bump `oxlint-tsgolint` to v.7.0.2005.
+- [package]: Bump transitive `ip-address` to v.10.7.4 (mqtt → socks) to fix advisory GHSA-rxp7-6hxx-x8q5.
+- [agents]: Update `AGENTS.md` to v.1.0.8: document commit sign-off and sensitive data rules.
+- [agents]: Update `.github/commit-message-instructions.md` to v.1.0.1: let Git add the sign-off trailer.
+- [vscode]: Update `.vscode/settings.json` to v.1.0.17: enable automatic commit sign-off.
+- [docs]: Update `CODE_OF_CONDUCT.md` to v.1.0.0 and `CONTRIBUTING.md` to v.1.0.1.
+- [package]: Bump `@types/node` to v.26.6.6.
+
+### Fixed
+
+- [devices]: Catch and log errors when unregistering Zigbee entities.
+- [devices]: Fix `cpu_temperature` updates never reaching the TemperatureMeasurement cluster.
+- [devices]: Fix other features (e.g. `power`) being ignored for 2 seconds after a command: only the published keys are now skipped. Thanks Rodrigo Batista de Moraes (https://github.com/Luligu/matterbridge-zigbee2mqtt/issues/140).
+
+<a href="https://www.buymeacoffee.com/luligugithub"><img src="https://matterbridge.io/assets/bmc-button.svg" alt="Buy me a coffee" width="80"></a>
+
+## [3.3.0] - 2026-10-23
+
+### Breaking changes
+
+- [matterbridge]: Require matterbridge v.3.11.0 with matter v.1.6.1.
+- [node]: Drop Node.js 20 support, matching matterbridge v.3.11.0. Supported versions are Node.js 22.13, 24 and 26.
+
+### Added
+
+- [devcontainer]: Add [`Dev Container`](.devcontainer/README.md) v.2.2.0 with dual Node and Bun runtime support.
+- [agents]: Add a [`shared setup`](.agents/README.md) for all agents: OpenAI Codex, Claude Code, GitHub Copilot and Google Gemini / Antigravity.
+- [agents]: Add [`commit message instructions`](.github/commit-message-instructions.md) v.1.0.0 for the VS Code Copilot "Generate Commit Message" button (Conventional Commits).
+- [agents]: Add the Copilot `Matterbridge` custom agent (`.github/agents/matterbridge.agent.md`) that works without subagents.
+
+### Changed
+
+- [test]: Migrate tests from `matterbridge/vitest-utils` to the unified `matterbridge/test-utils`.
+- [styleguide]: Update [`STYLEGUIDE.md`](STYLEGUIDE.md) to v.1.1.0: align it with the lint and format config and add the Commit Messages and Changelog sections.
+- [agents]: Update the shared agent setup: `AGENTS.md`, `CLAUDE.md` and `.github/copilot-instructions.md` to v.1.0.7, `GEMINI.md` to v.1.0.1 and `.agents/README.md` to v.1.0.4.
+- [agents]: Update the `testing` rules to v.1.0.7, the `matterbridge` rules to v.1.0.3 and the `verify-agent-context` skill to v.1.0.5.
+- [agents]: Update `.claude/settings.json` to v.1.0.9, `.antigravity/settings.json` to v.1.0.6 (allow read-only Git commands) and `.codex/rules/default.rules` to v.1.0.7.
+- [vscode]: Update `.vscode/settings.json` to v.1.0.16: configure commit message instructions, exclude templates from Vitest discovery and refine terminal command approvals.
+- [vscode]: Add Bundle, Minify, Obfuscate, Pack and Docker install tasks to `.vscode/tasks.json`.
+- [gitignore]: Update `.gitignore` to v.1.0.5: ignore `tmp/`, `.DS_Store` and Windows `Zone.Identifier` files.
+- [lint]: Update `.oxlintrc.json` and `.oxfmtrc.json` to v.1.2.0: align shared ignore patterns.
+- [vitest]: Replace `vite.config.ts` with `vitest.config.ts` v.2.0.9 and update test and coverage exclusions.
+- [scripts]: Update `scripts/clean.mjs` and `scripts/deep-clean.mjs` to v.2.0.0: log removed paths, add dry-run support and expose importable entry points.
+- [scripts]: Update release, download, Git status, Git sync, prepublish, pruning, workflow cleanup and version helpers to v.2.0.0 with CLI previews and importable entry points.
+- [scripts]: Update `scripts/deep-clean.mjs` and `scripts/prepublish-clean.mjs` to v.2.1.0: also remove `tmp/` and `bun.lock`.
+- [package]: Remove the `softReset:bun` script.
+- [package]: Run `checkDependencies` and `updateDependencies` with `npx npm-check-updates@latest`.
+- [package]: Upgrade package.
+- [package]: Bump `node-ansi-logger` to v.3.3.1.
+- [package]: Bump `node-persist-manager` to v.2.1.1.
+- [package]: Bump `moment` to v.2.31.0.
+- [package]: Bump `mqtt` to v.5.16.1.
+- [package]: Bump `oxfmt` to v.0.74.0.
+- [package]: Bump `oxlint` to v.1.89.0.
+- [package]: Bump `oxlint-tsgolint` to v.7.0.2004.
+- [package]: Bump `vitest` to v.5.0.5.
+- [package]: Bump `@vitest/coverage-v8` to v.5.0.5.
+- [package]: Bump `@types/node` to v.26.6.5.
+- [package]: Bump transitive `ip-address` to v.10.7.2 (mqtt → socks) to fix Dependabot alerts #40, #41, #42.
+
+### Fixed
+
+- [cover]: Drop the `tilt` field from `operationalStatus` on lift-only covers: Matter 1.6.1 allows it only with the Tilt feature.
+
+<a href="https://www.buymeacoffee.com/luligugithub"><img src="https://matterbridge.io/assets/bmc-button.svg" alt="Buy me a coffee" width="80"></a>
 
 ## [3.2.1] - 2026-08-29
 

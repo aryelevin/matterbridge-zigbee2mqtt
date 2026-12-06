@@ -1,6 +1,6 @@
 {
   "name": "matterbridge-zigbee2mqtt-al",
-  "version": "3.2.1",
+  "version": "3.3.3",
   "description": "Matterbridge zigbee2mqtt plugin",
   "author": "https://github.com/aryelevin",
   "license": "Apache-2.0",
@@ -55,7 +55,7 @@
     "gladysassistant"
   ],
   "engines": {
-    "node": ">=20.19.0 <21.0.0 || >=22.13.0 <23.0.0 || >=24.0.0 <25.0.0 || >=26.0.0 <27.0.0"
+    "node": ">=22.13.0 <23.0.0 || >=24.0.0 <25.0.0 || >=26.0.0 <27.0.0"
   },
   "files": [
     "bin",
@@ -71,15 +71,22 @@
     "plugin": true,
     "jest": false,
     "vitest": true,
-    "native": true,
     "git": false,
     "version": false,
     "publish": false,
     "coverage": {
-      "lines": 95,
-      "functions": 85,
-      "branches": 80,
-      "statements": 90
+      "lines": 100,
+      "functions": 100,
+      "branches": 90,
+      "statements": 95
+    },
+    "ignore": {
+      "git": [
+        "TODO.md"
+      ],
+      "vitest": [
+        "**/src/mock/"
+      ]
     }
   },
   "scripts": {
@@ -98,36 +105,37 @@
     "deepClean": "node scripts/deep-clean.mjs",
     "watch": "tsc --project tsconfig.build.json --watch",
     "typecheck": "tsc --project tsconfig.json --noEmit",
+    "update-badges": "node ./scripts/badges.mjs",
     "test": "vitest run",
     "test:watch": "vitest watch",
     "test:verbose": "vitest run --reporter verbose",
-    "test:coverage": "vitest run --coverage --coverage.thresholds.statements=90 --coverage.thresholds.branches=80 --coverage.thresholds.lines=95 --coverage.thresholds.functions=85",
-    "lint": "oxlint --disable-nested-config",
-    "lint:fix": "oxlint --disable-nested-config --fix",
+    "test:coverage": "vitest run --coverage --coverage.thresholds.statements=95 --coverage.thresholds.branches=90 --coverage.thresholds.lines=100 --coverage.thresholds.functions=100",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "reset": "npm run deepClean && npm run softReset",
     "softReset": "npm install --no-fund --no-audit && npm prune --no-fund --no-audit && npm link --no-fund --no-audit matterbridge && npm run build && npm run typecheck",
-    "checkDependencies": "npm install --no-fund --no-audit --no-save npm-check-updates && ncu && npm run softReset",
-    "updateDependencies": "npm install --no-fund --no-audit --no-save npm-check-updates && ncu -u && npm run softReset",
+    "checkDependencies": "npx --yes --package npm-check-updates@latest ncu",
+    "updateDependencies": "npx --yes --package npm-check-updates@latest ncu -u && npm run softReset",
     "runMeBeforePublish": "npm run cleanBuild && npm run format && npm run lint && npm run build && npm run typecheck && npm run test:coverage",
-    "prepublishOnly": "npm run cleanBuildProduction && npm pkg delete devDependencies scripts automator && node scripts/prepublish-clean.mjs && npm install --no-fund --no-audit --omit=dev && npm shrinkwrap --omit=dev"
+    "prepublishOnly": "npm run cleanBuildProduction && node scripts/prepublish-clean.mjs && npm install --no-fund --no-audit --omit=dev && npm shrinkwrap --omit=dev"
   },
   "dependencies": {
     "suncalc": "~2.0.1",
     "pushover-sdk": "~0.4.1",
-    "moment": "2.30.1",
-    "mqtt": "5.15.2",
-    "node-ansi-logger": "3.3.0",
-    "node-persist-manager": "2.1.0"
+    "moment": "2.31.0",
+    "mqtt": "5.16.1",
+    "node-ansi-logger": "3.3.3",
+    "node-persist-manager": "2.1.3"
   },
   "devDependencies": {
-    "@types/node": "26.4.0",
-    "@vitest/coverage-v8": "4.1.11",
-    "oxfmt": "0.65.0",
-    "oxlint": "1.80.0",
-    "oxlint-tsgolint": "7.0.2001",
+    "@types/node": "26.6.11",
+    "@vitest/coverage-v8": "5.1.2",
+    "oxfmt": "0.80.0",
+    "oxlint": "1.95.0",
+    "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.0.2",
-    "vitest": "4.1.11"
+    "vitest": "5.1.2"
   }
 }

@@ -1,11 +1,9 @@
-<!-- eslint-disable markdown/no-multiple-h1 -->
-
 # <img src="https://matterbridge.io/assets/matterbridge.svg" alt="Matterbridge Logo" width="64px" height="64px">&nbsp;&nbsp;&nbsp;Matterbridge zigbee2mqtt plugin
 
 [![npm version](https://img.shields.io/npm/v/matterbridge-zigbee2mqtt.svg)](https://www.npmjs.com/package/matterbridge-zigbee2mqtt)
-[![npm downloads](https://img.shields.io/npm/dt/matterbridge-zigbee2mqtt.svg)](https://www.npmjs.com/package/matterbridge-zigbee2mqtt)
+[![npm downloads](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Luligu/1c0a73ff2310197a1fe370ae884dad54/raw/npm-zigbee2mqtt.json)](https://www.npmjs.com/package/matterbridge-zigbee2mqtt)
 [![Docker Version](https://img.shields.io/docker/v/luligu/matterbridge/latest?label=docker%20version)](https://hub.docker.com/r/luligu/matterbridge)
-[![Docker Pulls](https://img.shields.io/docker/pulls/luligu/matterbridge?label=docker%20pulls)](https://hub.docker.com/r/luligu/matterbridge)
+[![Docker Pulls](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/Luligu/b21088ab9c9f2b119b42c33f0fef218d/raw/docker.json)](https://hub.docker.com/r/luligu/matterbridge)
 ![Node.js CI](https://github.com/Luligu/matterbridge-zigbee2mqtt/actions/workflows/build.yml/badge.svg)
 ![CodeQL](https://github.com/Luligu/matterbridge-zigbee2mqtt/actions/workflows/codeql.yml/badge.svg)
 [![codecov](https://codecov.io/gh/Luligu/matterbridge-zigbee2mqtt/branch/main/graph/badge.svg)](https://codecov.io/gh/Luligu/matterbridge-zigbee2mqtt)
@@ -92,7 +90,7 @@ cd ~/Matterbridge
 git clone https://github.com/Luligu/matterbridge-zigbee2mqtt
 cd matterbridge-zigbee2mqtt
 npm ci
-npm run dev:link
+npm run link
 npm run build
 matterbridge -add .
 ```
@@ -115,7 +113,9 @@ If the blackList is defined the devices included will not be exposed to Matter.
 
 If any device creates issues put it in the blackList.
 
-The switchList, lightList and outletList are used if you want to expose the z2m device like switch, light or outlet.
+The switchList, lightList, outletList, valveList and pumpList change how a z2m device or group is exposed: as a switch, light, outlet, water valve or pump. A valve or pump is binary (on/off, no level) and is driven by the original z2m state property; the other sensors and the feature blacklists are kept. Entries are matched by name only, with no device or group member checks (empty groups included). An entry can be in one list only: at startup duplicates are removed, keeping the first in the order switchList, lightList, outletList, valveList, pumpList, an error is logged and the cleaned config is saved.
+
+Matter valve Open/Close and pump On/Off publish ON/OFF to z2m, and z2m state reports update Matter without being sent back to the device. Open takes `openDuration` in seconds (`defaultOpenDuration` when omitted, `null` for no limit); when it expires the plugin publishes OFF. Reopening restarts the timer and a Matter Close cancels it. Timers are lost on plugin restart, and nothing reaches the device while it or the broker is offline.
 
 The featureBlackList allows to globally (for all devices) blacklist a z2m feature if you don't want to expose it (e.g. device_temperature).
 
@@ -152,6 +152,8 @@ These are the default vules:
   "switchList": [],
   "lightList": [],
   "outletList": [],
+  "valveList": [],
+  "pumpList": [],
   "featureBlackList": [],
   "deviceFeatureBlackList": {},
   "scenesType": "outlet",
@@ -351,56 +353,46 @@ For general controller issues check the Matterbridge Known issues section
 
 [See the known issues here](https://github.com/Luligu/matterbridge?tab=readme-ov-file#known-general-issues)
 
-## Style guide
-
-See also the [Style Guide](./STYLEGUIDE.md) for JSDoc, naming, and logging conventions used in this repository.
-
-## Repository toolchain
-
-> **Note:** This repository uses a new toolchain. It replaces the traditional TypeScript / ESLint / Prettier / Jest stack with a faster and lighter setup.
-
-- **No `typescript 6.x` package** — replaced by [TypeScript Native 7.x](https://github.com/microsoft/typescript-go).
-- **No ESLint, no Prettier** — replaced by the [oxc](https://oxc.rs) stack: [oxlint](https://oxc.rs/docs/guide/usage/linter.html) for linting and [oxfmt](https://oxc.rs/docs/guide/usage/formatter.html) for formatting.
-- **No Jest** — replaced by [Vitest](https://vitest.dev), which is much faster and natively supports ESM without extra configuration.
-- **Far fewer development dependencies** — the number of installed packages drops from **~600** to **~75**. A clean install is much faster.
-- **Much faster linting and formatting** — oxlint and oxfmt run in a fraction of the time required by the ESLint / Prettier pipeline.
-- **Much faster builds** — tsgo compiles the project in a fraction of the time required by the standard `tsc` build.
-- **Editor support** — use the VS Code extensions for tsgo and oxc to get the same experience in the editor.
-
-## Copilot instructions
-
-| File                                                                   | Notes                                                                              |
-| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `.github/copilot-instructions.md`                                      | Main project instructions — always loaded                                          |
-| `.github/instructions/chip-tests/chip-tests.instructions.md`           | CHIP conformance test harness — scoped to CHIP test files                          |
-| `.github/instructions/matterbridge/matterbridge.instructions.md`       | Matterbridge endpoint guide — dedicated Copilot instruction file                   |
-| `.github/instructions/plugin-frontend/plugin-frontend.instructions.md` | Plugin frontend SPA and custom REST API guide — scoped to frontend and plugin code |
-| `.github/instructions/testing/unit-tests.instructions.md`              | Testing standards — scoped to `**/*.test.ts`                                       |
-
-## Claude instructions
-
-| File                                                            | Notes                                                                              |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `CLAUDE.md`                                                     | Main project instructions — always loaded                                          |
-| `.claude/rules/chip-tests/chip-tests.instructions.md`           | CHIP conformance test harness — scoped to CHIP test files                          |
-| `.claude/rules/matterbridge/matterbridge.instructions.md`       | Matterbridge endpoint guide — loaded for all contexts                              |
-| `.claude/rules/plugin-frontend/plugin-frontend.instructions.md` | Plugin frontend SPA and custom REST API guide — scoped to frontend and plugin code |
-| `.claude/rules/testing/unit-tests.instructions.md`              | Testing standards — scoped to `**/*.test.ts`                                       |
-
-## Codex/Agents instructions
-
-| File                         | Notes                                             |
-| ---------------------------- | ------------------------------------------------- |
-| `AGENTS.md`                  | Main project instructions                         |
-| `.agents/chip-tests.md`      | CHIP conformance test harness                     |
-| `.agents/matterbridge.md`    | Matterbridge endpoint guide                       |
-| `.agents/plugin-frontend.md` | Plugin frontend SPA and custom REST API guide     |
-| `.agents/testing.md`         | Testing and validation expectations               |
-| `.codex/config.toml`         | Codex project permissions, approvals, and profile |
-| `.codex/rules/default.rules` | Codex command allow, prompt, and deny rules       |
-
 ## Development guide
 
 Refer to the Matterbridge [Development guide](https://matterbridge.io/README-DEV.html) for other guidelines.
 
----
+## Repository toolchain
+
+See [TOOLCHAIN.md](./TOOLCHAIN.md) for compilers, linting, formatting, testing, and editor support.
+
+## Shared agent instructions
+
+See [SHARED-AGENTS.md](./SHARED-AGENTS.md) for shared guidance, rules, skills, and configuration for coding agents.
+
+See [.agents/README.md](./.agents/README.md) for the shared instructions layout and versioning.
+
+## Shared dev container support
+
+See [.devcontainer/README.md](./.devcontainer/README.md) for the shared development container setup and usage.
+
+## Contributing
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for contribution guidelines.
+
+## Style guide
+
+See [STYLEGUIDE.md](./STYLEGUIDE.md) for code style, naming, documentation, and testing conventions.
+
+## Changelog
+
+See [CHANGELOG.md](./CHANGELOG.md) for release history and notable changes.
+
+## Issues and feature requests
+
+Report bugs and suggest improvements on [GitHub Issues](https://github.com/Luligu/matterbridge-zigbee2mqtt/issues).
+
+## License
+
+Licensed under the [Apache License 2.0](./LICENSE).
+
+## Support the project
+
+If you find this project useful, please consider giving it a star on [GitHub](https://github.com/Luligu/matterbridge-zigbee2mqtt) and sponsoring it. Your support helps maintain and improve the project.
+
+[!["Buy Me A Coffee"](https://www.buymeacoffee.com/assets/img/custom_images/yellow_img.png)](https://www.buymeacoffee.com/luligugithub)

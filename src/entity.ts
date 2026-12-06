@@ -3,7 +3,7 @@
  * @description This file contains the classes ZigbeeEntity, ZigbeeDevice and ZigbeeGroup.
  * @author Luca Liguori
  * @created 2023-12-29
- * @version 3.4.0
+ * @version 3.4.1
  * @license Apache-2.0
  *
  * Copyright 2023, 2024, 2025, 2026, 2027 Luca Liguori.
@@ -54,12 +54,14 @@ import {
   onOffPlugInUnit,
   powerSource,
   pressureSensor,
+  pump,
   rainSensor,
   roomAirConditioner,
   smokeCoAlarm,
   temperatureSensor,
   thermostat,
   waterLeakDetector,
+  waterValve,
   windowCovering,
 } from 'matterbridge';
 import { AnsiLogger, CYAN, db, debugStringify, dn, gn, hk, idn, ign, LogLevel, nf, or, rs, TimestampFormat, YELLOW, zb } from 'matterbridge/logger';
@@ -91,9 +93,10 @@ import {
   TemperatureMeasurement,
   Thermostat,
   TotalVolatileOrganicCompoundsConcentrationMeasurement,
+  ValveConfigurationAndControl,
   WindowCovering,
 } from 'matterbridge/matter/clusters';
-import { ClusterId, getClusterNameById, type Semtag, type VendorId } from 'matterbridge/matter/types';
+import { ClusterId, getClusterNameById, type Semtag } from 'matterbridge/matter/types';
 import { deepCopy, deepEqual, fireAndForget, isValidArray, isValidNumber, isValidObject, kelvinToRGB, miredToKelvin, xyColorToRgbColor, xyToHsl } from 'matterbridge/utils';
 
 import type { ZigbeePlatform } from './module.js';
@@ -172,6 +175,7 @@ export class ZigbeeEntity extends EventEmitter {
   protected hasEndpoints = false;
   public isRouter = false;
   protected noUpdate = false;
+  protected noUpdateKeys: string[] | undefined = undefined;
 
   protected readonly thermostatSystemModeLookup = ['off', 'auto', '', 'cool', 'heat', '', '', 'fan_only'];
 
@@ -250,13 +254,30 @@ export class ZigbeeEntity extends EventEmitter {
         this.log.debug(`Skipping (no update) ${platform.z2mDevicesRegistered ? 'MQTT message' : 'State update'} for accessory ${this.entityName}`);
         return;
       }
-      // Skip updates of all color attributes if state === OFF
+      // Skip updates of all color attributes if state === OFF.
+      // This runs before the no update window strips the published keys: after an off command the window removes state,
+      // and a light that fades out (e.g. Philips Hue) reports a mid-fade brightness with state OFF that would otherwise
+      // become the level the light is turned back on at.
       if ('state' in payload && payload.state === 'OFF') {
         this.log.debug(`*Skipping color attributes update (state is OFF) ${platform.z2mDevicesRegistered ? 'MQTT message' : 'State update'} for accessory ${this.entityName}`);
         for (const key of Object.keys(payload)) {
           // oxlint-disable-next-line typescript/no-dynamic-delete
           if (['brightness', 'color_temp', 'color', 'color_mode'].includes(key)) delete payload[key];
         }
+      }
+      if (this.noUpdate) {
+        // Only skip the keys we just published (if known) so other features (e.g. power) are still updated
+        if (this.noUpdateKeys) {
+          for (const key of this.noUpdateKeys) {
+            // oxlint-disable-next-line typescript/no-dynamic-delete
+            delete payload[key];
+          }
+        }
+        if (!this.noUpdateKeys || Object.keys(payload).length === 0) {
+          this.log.debug(`Skipping (no update) ${platform.z2mDevicesRegistered ? 'MQTT message' : 'State update'} for accessory ${this.entityName}`);
+          return;
+        }
+        this.log.debug(`Skipping (no update) keys ${CYAN}${this.noUpdateKeys.join(', ')}${db} for accessory ${this.entityName}`);
       }
 
       this.log.info(
@@ -295,6 +316,7 @@ export class ZigbeeEntity extends EventEmitter {
             `Payload entry ${CYAN}${key}${db} => name: ${CYAN}${propertyMap.name}${db} type: ${CYAN}${propertyMap.type === '' ? 'generic' : propertyMap.type}${db} ` +
               `endpoint: ${CYAN}${propertyMap.endpoint === '' ? 'main' : propertyMap.endpoint}${db}`,
           );
+          if (propertyMap.name === 'state' && this.updateValveState(propertyMap.endpoint, value)) return;
           let z2m: ZigbeeToMatter | undefined;
           z2m = z2ms.find((z2m) => z2m.type === propertyMap?.type && z2m.property === propertyMap?.name);
           z2m ??= z2ms.find((z2m) => z2m.property === propertyMap?.name);
@@ -370,34 +392,18 @@ export class ZigbeeEntity extends EventEmitter {
           // Removed code for reversed covers cause it was not working properly with some covers. Furthermore, zigbee2mqtt already handles reversed covers with its invert_cover configuration.
           if (value === 'UP' || value === 'opening') {
             const status = WindowCovering.MovementStatus.Opening;
-            this.updateAttributeIfChanged(this.bridgedDevice, undefined, WindowCovering.id, 'operationalStatus', { global: status, lift: status, tilt: status });
+            this.updateAttributeIfChanged(this.bridgedDevice, undefined, WindowCovering.id, 'operationalStatus', { global: status, lift: status });
           } else if (value === 'DOWN' || value === 'closing') {
             const status = WindowCovering.MovementStatus.Closing;
-            this.updateAttributeIfChanged(this.bridgedDevice, undefined, WindowCovering.id, 'operationalStatus', { global: status, lift: status, tilt: status });
+            this.updateAttributeIfChanged(this.bridgedDevice, undefined, WindowCovering.id, 'operationalStatus', { global: status, lift: status });
           } else if (value === 'STOP' || value === 'stopped') {
             const status = WindowCovering.MovementStatus.Stopped;
-            this.updateAttributeIfChanged(this.bridgedDevice, undefined, WindowCovering.id, 'operationalStatus', { global: status, lift: status, tilt: status });
+            this.updateAttributeIfChanged(this.bridgedDevice, undefined, WindowCovering.id, 'operationalStatus', { global: status, lift: status });
             const position = 10000 - (typeof payload.position === 'number' ? payload.position : 0) * 100; // this.bridgedDevice.getAttribute(WindowCovering.id, 'currentPositionLiftPercent100ths', this.log);
             // this.updateAttributeIfChanged(this.bridgedDevice, undefined, WindowCovering.id, 'currentPositionLiftPercent100ths', position);
             this.updateAttributeIfChanged(this.bridgedDevice, undefined, WindowCovering.id, 'targetPositionLiftPercent100ths', position);
           }
         }
-        // if (key === 'motor_state' && this.isDevice) {
-        //   // Removed code for reversed covers cause it was not working properly with some covers. Furthermore, zigbee2mqtt already handles reversed covers with its invert_cover configuration.
-        //   if (value === 'opening') {
-        //     const status = WindowCovering.MovementStatus.Opening;
-        //     this.updateAttributeIfChanged(this.bridgedDevice, undefined, WindowCovering.id, 'operationalStatus', { global: status, lift: status, tilt: status });
-        //   } else if (value === 'closing') {
-        //     const status = WindowCovering.MovementStatus.Closing;
-        //     this.updateAttributeIfChanged(this.bridgedDevice, undefined, WindowCovering.id, 'operationalStatus', { global: status, lift: status, tilt: status });
-        //   } else if (value === 'stopped') {
-        //     const status = WindowCovering.MovementStatus.Stopped;
-        //     this.updateAttributeIfChanged(this.bridgedDevice, undefined, WindowCovering.id, 'operationalStatus', { global: status, lift: status, tilt: status });
-        //     const position = this.bridgedDevice.getAttribute(WindowCovering.id, 'currentPositionLiftPercent100ths', this.log);
-        //     this.updateAttributeIfChanged(this.bridgedDevice, undefined, WindowCovering.id, 'currentPositionLiftPercent100ths', position);
-        //     this.updateAttributeIfChanged(this.bridgedDevice, undefined, WindowCovering.id, 'targetPositionLiftPercent100ths', position);
-        //   }
-        // }
 
         // Thermostat current_heating_setpoint is published and exposed like it is current_heating_setpoint and current_cooling_setpoint
         if (key === 'current_heating_setpoint' && 'system_mode' in payload && payload['system_mode'] === 'heat' && isValidNumber(value)) {
@@ -420,7 +426,7 @@ export class ZigbeeEntity extends EventEmitter {
           );
         }
         // ColorControl currentHue, currentSaturation and colorMode
-        // prettier-ignore
+        // oxfmt-ignore
         if (key === 'color' && 'color_mode' in payload && payload['color_mode'] === 'hs') {
           // oxlint-disable-next-line typescript/no-unsafe-type-assertion
           const { hue, saturation } = value as { hue: number; saturation: number };
@@ -431,7 +437,7 @@ export class ZigbeeEntity extends EventEmitter {
           }
         }
         // ColorControl currentX, currentY and colorMode
-        // prettier-ignore
+        // oxfmt-ignore
         if (key === 'color' && 'color_mode' in payload && payload['color_mode'] === 'xy') {
           // not supported by Apple Home so we convert xy to hue and saturation
           // oxlint-disable-next-line typescript/no-unsafe-type-assertion
@@ -533,6 +539,7 @@ export class ZigbeeEntity extends EventEmitter {
       this.cachePublishTimeout = undefined;
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion typescript/non-nullable-type-assertion-style
       if (isValidObject(this.cachePayload, 1)) this.publishCommand(command, (this.isGroup ? this.group?.friendly_name : this.device?.friendly_name) as string, this.cachePayload);
+      this.noUpdateKeys = [...new Set([...(this.noUpdateKeys ?? []), ...Object.keys(this.cachePayload)])];
       this.cachePayload = {};
       this.noUpdate = true;
       this.log.debug(
@@ -544,6 +551,7 @@ export class ZigbeeEntity extends EventEmitter {
         this.noUpdateTimeout = undefined;
         this.log.debug(`No update is now reset for the device ${this.ien}${this.isGroup ? this.group?.friendly_name : this.device?.friendly_name}${rs}${db}`);
         this.noUpdate = false;
+        this.noUpdateKeys = undefined;
       }, this.noUpdateTimeoutTime).unref();
     }, this.cachePublishTimeoutTime).unref();
   }
@@ -557,8 +565,9 @@ export class ZigbeeEntity extends EventEmitter {
    */
   protected setCachePublishAttributes(endpoint: MatterbridgeEndpoint, postfix?: string): void {
     // We need to add the cluster attributes if we are turning on the light and it was off
-    const brightness = endpoint.hasAttributeServer(LevelControl.id, 'currentLevel') ? Math.round((endpoint.getAttribute(LevelControl.id, 'currentLevel') / 254) * 255) : undefined;
-    if (isValidNumber(brightness, 1, 255)) this.cachePayload['brightness' + (postfix ?? '')] = brightness;
+    const brightness = endpoint.hasAttributeServer(LevelControl.id, 'currentLevel') ? endpoint.getAttribute(LevelControl.id, 'currentLevel') : undefined;
+    // zigbee2mqtt brightness and Matter currentLevel share the range 1-254 (see the brightness converter)
+    if (isValidNumber(brightness, 1, 254)) this.cachePayload['brightness' + (postfix ?? '')] = brightness;
     const color_temp =
       endpoint.hasClusterServer(ColorControl.id) &&
       endpoint.hasAttributeServer(ColorControl.id, 'colorTemperatureMireds') &&
@@ -618,7 +627,7 @@ export class ZigbeeEntity extends EventEmitter {
     }
   }
 
-  // prettier-ignore
+  // oxfmt-ignore
   protected  onCommandHandler(data: CommandHandlerData): void {
     this.saveCommands('on', data);
     if (data.endpoint.getAttribute(OnOff.id, 'onOff') === true) {
@@ -657,7 +666,7 @@ export class ZigbeeEntity extends EventEmitter {
     this.cachePublish('on', { ['state' + (isChildEndpoint ? endpoint : '')]: 'ON' });
   }
 
-  // prettier-ignore
+  // oxfmt-ignore
   protected  offCommandHandler(data: CommandHandlerData): void {
     this.saveCommands('off', data);
     if (data.endpoint.getAttribute(OnOff.id, 'onOff') === false) {
@@ -687,7 +696,7 @@ export class ZigbeeEntity extends EventEmitter {
     this.cachePublish('off', { ['state' + (isChildEndpoint ? endpoint : '')]: 'OFF' });
   }
 
-  // prettier-ignore
+  // oxfmt-ignore
   protected  toggleCommandHandler(data: CommandHandlerData): void {
     this.saveCommands('toggle', data);
     this.log.debug(`Command toggle called for ${this.ien}${this.isGroup ? this.group?.friendly_name : this.device?.friendly_name}${rs}${db} endpoint: ${data.endpoint?.maybeId}:${data.endpoint?.maybeNumber}`);
@@ -741,7 +750,7 @@ export class ZigbeeEntity extends EventEmitter {
     }
   }
 
-  // prettier-ignore
+  // oxfmt-ignore
   protected  moveToLevelCommandHandler(data: CommandHandlerDataMap['LevelControl.moveToLevel']): void {
     this.saveCommands('moveToLevel', data);
     if (data.endpoint.getAttribute(OnOff.id, 'onOff') === false || data.endpoint.getAttribute(LevelControl.id, 'currentLevel') === data.request.level) {
@@ -764,7 +773,7 @@ export class ZigbeeEntity extends EventEmitter {
     this.cachePublish('moveToLevel', { ['brightness' + (isChildEndpoint ? endpoint : '')]: data.request.level }, data.request.transitionTime);
   }
 
-  // prettier-ignore
+  // oxfmt-ignore
   protected  moveToLevelWithOnOffCommandHandler(data: CommandHandlerDataMap['LevelControl.moveToLevelWithOnOff']): void {
     this.saveCommands('moveToLevelWithOnOff', data);
     this.log.debug(`Command moveToLevelWithOnOff called for ${this.ien}${this.isGroup ? this.group?.friendly_name : this.device?.friendly_name}${rs}${db} endpoint: ${data.endpoint?.maybeId}:${data.endpoint?.maybeNumber} request: ${data.request.level} transition: ${data.request.transitionTime}`);
@@ -821,7 +830,7 @@ export class ZigbeeEntity extends EventEmitter {
     }
   }
 
-  // prettier-ignore
+  // oxfmt-ignore
   protected  moveToColorTemperatureCommandHandler(data: CommandHandlerDataMap['ColorControl.moveToColorTemperature']): void {
     this.saveCommands('moveToColorTemperature', data);
     delete this.cachePayload['color'];
@@ -841,7 +850,7 @@ export class ZigbeeEntity extends EventEmitter {
     }
   }
 
-  // prettier-ignore
+  // oxfmt-ignore
   protected  moveToColorCommandHandler(data: CommandHandlerDataMap['ColorControl.moveToColor']): void {
     this.saveCommands('moveToColor', data);
     delete this.cachePayload['color_temp'];
@@ -855,7 +864,7 @@ export class ZigbeeEntity extends EventEmitter {
     this.cachePublish('moveToColor', { ['color' + (isChildEndpoint ? endpoint : '')]: { x: Math.round(data.request.colorX / 65536 * 10000) / 10000, y: Math.round(data.request.colorY / 65536 * 10000) / 10000 } }, data.request.transitionTime);
   }
 
-  // prettier-ignore
+  // oxfmt-ignore
   protected  moveToHueCommandHandler(data: CommandHandlerDataMap['ColorControl.moveToHue']): void {
     this.saveCommands('moveToHue', data);
     delete this.cachePayload['color_temp'];
@@ -869,7 +878,7 @@ export class ZigbeeEntity extends EventEmitter {
     this.cachePublish('moveToHue', { ['color' + (isChildEndpoint ? endpoint : '')]: { h: Math.round(data.request.hue / 254 * 360), s: Math.round(data.endpoint.getAttribute(ColorControl.id, 'currentSaturation') / 254 * 100) }}, data.request.transitionTime);
   }
 
-  // prettier-ignore
+  // oxfmt-ignore
   protected  moveToSaturationCommandHandler(data: CommandHandlerDataMap['ColorControl.moveToSaturation']): void {
     this.saveCommands('moveToSaturation', data);
     delete this.cachePayload['color_temp'];
@@ -883,7 +892,7 @@ export class ZigbeeEntity extends EventEmitter {
     this.cachePublish('moveToSaturation', { ['color' + (isChildEndpoint ? endpoint : '')]: { h: Math.round(data.endpoint.getAttribute(ColorControl.id, 'currentHue') / 254 * 360), s: Math.round(data.request.saturation / 254 * 100) } }, data.request.transitionTime);
   }
 
-  // prettier-ignore
+  // oxfmt-ignore
   protected  moveToHueAndSaturationCommandHandler(data: CommandHandlerDataMap['ColorControl.moveToHueAndSaturation']): void {
     this.saveCommands('moveToHueAndSaturation', data);
     delete this.cachePayload['color_temp'];
@@ -1060,7 +1069,7 @@ export class ZigbeeEntity extends EventEmitter {
    * @param {string | undefined} childEndpointName - The name of the child endpoint, if any.
    * @param {number} clusterId - The ID of the cluster to update.
    * @param {string} attributeName - The name of the attribute to update.
-   * @param {PayloadValue} value - The new value of the attribute.
+   * @param {PayloadValue | null} value - The new value of the attribute.
    * @param {string[]} [lookup] - Optional lookup array for converting string values to indices.
    *
    * @remarks
@@ -1074,7 +1083,7 @@ export class ZigbeeEntity extends EventEmitter {
     childEndpointName: string | undefined,
     clusterId: number,
     attributeName: string,
-    value: PayloadValue,
+    value: PayloadValue | null,
     lookup?: string[],
   ): void {
     if (value === undefined) return;
@@ -1155,6 +1164,69 @@ export class ZigbeeEntity extends EventEmitter {
   }
 
   /**
+   * Selects a binary modifier from the configured lists
+   *
+   * @returns {'valve' | 'pump' | undefined} The selected modifier, or undefined for an unchanged entity.
+   */
+  protected getBinaryModifier(): 'valve' | 'pump' | undefined {
+    const config = this.platform.config;
+    return config.valveList.includes(this.entityName) ? 'valve' : config.pumpList.includes(this.entityName) ? 'pump' : undefined;
+  }
+
+  /**
+   * Updates a binary valve endpoint from the Zigbee2MQTT state feedback
+   *
+   * @param {string} endpointName - The property map endpoint name ('' for the main endpoint).
+   * @param {PayloadValue} value - The state value reported by Zigbee2MQTT.
+   * @returns {boolean} True if the endpoint is a valve and the value was handled, false otherwise.
+   *
+   * @remarks
+   * The reported state is final, so TargetState is always cleared: a stale TargetState would make the next Open or Close a no-op.
+   */
+  protected updateValveState(endpointName: string, value: PayloadValue): boolean {
+    const endpoint = endpointName === '' ? this.bridgedDevice : this.bridgedDevice?.getChildEndpointById(endpointName);
+    if (!endpoint?.deviceTypes.has(waterValve.code)) return false;
+    if (value !== 'ON' && value !== 'OFF') return true;
+    const state = value === 'ON' ? ValveConfigurationAndControl.ValveState.Open : ValveConfigurationAndControl.ValveState.Closed;
+    this.updateAttributeIfChanged(endpoint, undefined, ValveConfigurationAndControl.id, 'currentState', state);
+    this.updateAttributeIfChanged(endpoint, undefined, ValveConfigurationAndControl.id, 'targetState', null);
+    if (value === 'OFF') {
+      this.updateAttributeIfChanged(endpoint, undefined, ValveConfigurationAndControl.id, 'openDuration', null);
+      this.updateAttributeIfChanged(endpoint, undefined, ValveConfigurationAndControl.id, 'remainingDuration', null);
+    }
+    return true;
+  }
+
+  /**
+   * Subscribes binary valve and pump attributes to their original Zigbee state properties
+   *
+   * @returns {void} No return value.
+   */
+  protected subscribeBinaryAttributes(): void {
+    for (const [property, mapping] of this.propertyMap) {
+      if (mapping.name !== 'state' || mapping.type !== 'switch') continue;
+      const endpoint = mapping.endpoint === '' ? this.bridgedDevice : this.bridgedDevice?.getChildEndpointById(mapping.endpoint);
+      if (!endpoint) continue;
+      if (endpoint.deviceTypes.has(waterValve.code)) {
+        endpoint.subscribeAttribute(ValveConfigurationAndControl, 'targetState', (newValue, oldValue) => {
+          if (!this.bridgedDevice || newValue === oldValue) return;
+          if (newValue === ValveConfigurationAndControl.ValveState.Open) {
+            this.publishCommand('open', this.entityName, { [property]: 'ON' });
+          } else if (newValue === ValveConfigurationAndControl.ValveState.Closed) {
+            this.publishCommand('close', this.entityName, { [property]: 'OFF' });
+          }
+        });
+      } else if (endpoint.deviceTypes.has(pump.code)) {
+        endpoint.subscribeAttribute(OnOff, 'onOff', (newValue, oldValue, context) => {
+          // Skip local changes (MQTT feedback) so device reports are not echoed back as commands
+          if (!this.bridgedDevice || newValue === oldValue || context.fabric === undefined) return;
+          this.publishCommand('onOff', this.entityName, { [property]: newValue ? 'ON' : 'OFF' });
+        });
+      }
+    }
+  }
+
+  /**
    * Publishes a command to the specified entity with the given payload.
    *
    * @param {string} command - The command to execute.
@@ -1225,14 +1297,16 @@ export class ZigbeeGroup extends ZigbeeEntity {
   static async create(platform: ZigbeePlatform, group: BridgeGroup): Promise<ZigbeeGroup> {
     const zigbeeGroup = new ZigbeeGroup(platform, group);
 
-    if (zigbeeGroup.platform.postfix === '') {
+    if (zigbeeGroup.platform.config.postfix === '') {
       zigbeeGroup.serial = `group-${group.id}`.slice(0, 32);
     } else {
-      zigbeeGroup.serial = `group-${group.id}-${zigbeeGroup.platform.postfix}`.slice(0, 32);
+      zigbeeGroup.serial = `group-${group.id}-${zigbeeGroup.platform.config.postfix}`.slice(0, 32);
     }
 
     // Set the device entity select
     platform.setSelectDevice(`group-${group.id}`, group.friendly_name, 'wifi');
+
+    const binaryModifier = zigbeeGroup.getBinaryModifier();
 
     let useState = false;
     let useBrightness = false;
@@ -1248,8 +1322,10 @@ export class ZigbeeGroup extends ZigbeeEntity {
     if (group.members.length === 0) {
       // Create a virtual device for the empty group to use in automations
       zigbeeGroup.log.debug(`Group: ${gn}${group.friendly_name}${rs}${db} is a ${CYAN}virtual${db} group`);
-      zigbeeGroup.bridgedDevice = new MatterbridgeEndpoint([onOffLightSwitch, bridgedNode, powerSource], { id: group.friendly_name }, zigbeeGroup.log.logLevel === LogLevel.DEBUG);
-      zigbeeGroup.bridgedDevice.createDefaultOnOffClusterServer();
+      const deviceType = binaryModifier ? binaryDeviceType(binaryModifier) : onOffLightSwitch;
+      zigbeeGroup.bridgedDevice = new MatterbridgeEndpoint([deviceType, bridgedNode, powerSource], { id: group.friendly_name }, zigbeeGroup.log.logLevel === LogLevel.DEBUG);
+      if (!binaryModifier) zigbeeGroup.bridgedDevice.createDefaultOnOffClusterServer();
+      else if (binaryModifier === 'valve') createBinaryValve(zigbeeGroup.bridgedDevice);
       isSwitch = true;
       zigbeeGroup.propertyMap.set('state', { name: 'state', type: 'switch', endpoint: '' });
     } else {
@@ -1302,9 +1378,9 @@ export class ZigbeeGroup extends ZigbeeEntity {
       let deviceType: DeviceTypeDefinition | undefined;
       if (useState) {
         deviceType = onOffLight;
-        if (platform.switchList.includes(group.friendly_name)) deviceType = onOffLightSwitch;
-        else if (platform.lightList.includes(group.friendly_name)) deviceType = onOffLight;
-        else if (platform.outletList.includes(group.friendly_name)) deviceType = onOffPlugInUnit;
+        if (platform.config.switchList.includes(group.friendly_name)) deviceType = onOffLightSwitch;
+        else if (platform.config.lightList.includes(group.friendly_name)) deviceType = onOffLight;
+        else if (platform.config.outletList.includes(group.friendly_name)) deviceType = onOffPlugInUnit;
         zigbeeGroup.propertyMap.set('state', { name: 'state', type: isLight ? 'light' : 'switch', endpoint: '' });
       }
       if (useBrightness) {
@@ -1336,12 +1412,25 @@ export class ZigbeeGroup extends ZigbeeEntity {
         zigbeeGroup.propertyMap.set('running_state', { name: 'running_state', type: 'climate', endpoint: '' });
         zigbeeGroup.propertyMap.set('system_mode', { name: 'system_mode', type: 'climate', endpoint: '' });
       }
+      if (binaryModifier) {
+        deviceType = binaryDeviceType(binaryModifier);
+        zigbeeGroup.propertyMap.clear();
+        zigbeeGroup.propertyMap.set('state', { name: 'state', type: 'switch', endpoint: '' });
+        isSwitch = true;
+        isLight = false;
+        isCover = false;
+        isThermostat = false;
+        useBrightness = false;
+        useColor = false;
+        useColorTemperature = false;
+      }
       if (!deviceType) return zigbeeGroup;
       zigbeeGroup.bridgedDevice = new MatterbridgeEndpoint([deviceType, bridgedNode, powerSource], { id: group.friendly_name }, zigbeeGroup.log.logLevel === LogLevel.DEBUG);
       if (deviceType.code === onOffLightSwitch.code) zigbeeGroup.bridgedDevice.createDefaultOnOffClusterServer();
+      else if (binaryModifier === 'valve') createBinaryValve(zigbeeGroup.bridgedDevice);
     }
 
-    if (!platform.featureBlackList?.includes('scenes') && !platform.deviceFeatureBlackList[group.friendly_name]?.includes('scenes')) {
+    if (!platform.config.featureBlackList?.includes('scenes') && !platform.config.deviceFeatureBlackList[group.friendly_name]?.includes('scenes')) {
       for (const scene of group.scenes) {
         zigbeeGroup.log.debug(`***Group ${gn}${group.friendly_name}${rs}${db} scene ${CYAN}${scene.name}${db} id ${CYAN}${scene.id}${db}`);
         platform.setSelectDeviceEntity(`group-${group.id}`, 'scenes', 'Scenes', 'component');
@@ -1356,6 +1445,7 @@ export class ZigbeeGroup extends ZigbeeEntity {
     zigbeeGroup.addBridgedDeviceBasicInformation();
     zigbeeGroup.addPowerSource();
     zigbeeGroup.bridgedDevice.addRequiredClusters();
+    zigbeeGroup.subscribeBinaryAttributes();
 
     // Verify the device
     if (!zigbeeGroup.bridgedDevice || !zigbeeGroup.verifyMutableDevice(zigbeeGroup.bridgedDevice)) return zigbeeGroup;
@@ -1374,7 +1464,7 @@ export class ZigbeeGroup extends ZigbeeEntity {
         zigbeeGroup.log.debug(`Command identify called for ${zigbeeGroup.ien}${group.friendly_name}${rs}${db} identifyTime:${identifyTime}`);
         // logEndpoint(zigbeeGroup.bridgedDevice!);
       });
-      if (zigbeeGroup.bridgedDevice.hasClusterServer(OnOff.id)) {
+      if (zigbeeGroup.bridgedDevice.hasClusterServer(OnOff.id) && !binaryModifier) {
         zigbeeGroup.bridgedDevice.addCommandHandler('on', zigbeeGroup.onCommandHandler.bind(zigbeeGroup));
         zigbeeGroup.bridgedDevice.addCommandHandler('off', zigbeeGroup.offCommandHandler.bind(zigbeeGroup));
         zigbeeGroup.bridgedDevice.addCommandHandler('toggle', zigbeeGroup.toggleCommandHandler.bind(zigbeeGroup));
@@ -1403,7 +1493,6 @@ export class ZigbeeGroup extends ZigbeeEntity {
         attributes.operationalStatus = {
           global: WindowCovering.MovementStatus.Stopped,
           lift: WindowCovering.MovementStatus.Stopped,
-          tilt: WindowCovering.MovementStatus.Stopped,
         };
         zigbeeGroup.publishCommand('upOrOpen', group.friendly_name, { state: 'OPEN' });
       });
@@ -1413,7 +1502,6 @@ export class ZigbeeGroup extends ZigbeeEntity {
         attributes.operationalStatus = {
           global: WindowCovering.MovementStatus.Stopped,
           lift: WindowCovering.MovementStatus.Stopped,
-          tilt: WindowCovering.MovementStatus.Stopped,
         };
         zigbeeGroup.publishCommand('downOrClose', group.friendly_name, { state: 'CLOSE' });
       });
@@ -1422,7 +1510,6 @@ export class ZigbeeGroup extends ZigbeeEntity {
         attributes.operationalStatus = {
           global: WindowCovering.MovementStatus.Stopped,
           lift: WindowCovering.MovementStatus.Stopped,
-          tilt: WindowCovering.MovementStatus.Stopped,
         };
         zigbeeGroup.publishCommand('stopMotion', group.friendly_name, { state: 'STOP' });
       });
@@ -1432,7 +1519,6 @@ export class ZigbeeGroup extends ZigbeeEntity {
         attributes.operationalStatus = {
           global: WindowCovering.MovementStatus.Stopped,
           lift: WindowCovering.MovementStatus.Stopped,
-          tilt: WindowCovering.MovementStatus.Stopped,
         };
         zigbeeGroup.publishCommand('goToLiftPercentage', group.friendly_name, { position: 100 - liftPercent100thsValue / 100 });
       });
@@ -1501,6 +1587,26 @@ export class ZigbeeGroup extends ZigbeeEntity {
   }
 }
 
+/**
+ * Returns the Matter device type exposed for a binary modifier
+ *
+ * @param {'valve' | 'pump'} modifier - The binary modifier.
+ * @returns {DeviceTypeDefinition} The waterValve or pump device type.
+ */
+function binaryDeviceType(modifier: 'valve' | 'pump'): DeviceTypeDefinition {
+  return modifier === 'valve' ? waterValve : pump;
+}
+
+/**
+ * Creates the binary (no Level feature) ValveConfigurationAndControl cluster server with auto-close on the endpoint
+ *
+ * @param {MatterbridgeEndpoint} endpoint - The endpoint to add the cluster server to.
+ * @returns {MatterbridgeEndpoint} The endpoint, for chaining.
+ */
+function createBinaryValve(endpoint: MatterbridgeEndpoint): MatterbridgeEndpoint {
+  return endpoint.createOnOffValveConfigurationAndControlClusterServer(undefined, 0, true);
+}
+
 interface ZigbeeToMatter {
   type: string;
   name: string;
@@ -1513,17 +1619,17 @@ interface ZigbeeToMatter {
   valueLookup?: string[];
 }
 
-// prettier-ignore
+// oxfmt-ignore
 const z2ms: ZigbeeToMatter[] = [
-  { type: 'switch', name: 'state', property: 'state', deviceType: onOffLightSwitch, cluster: OnOff.id, attribute: 'onOff', converter: (value) => { return value === 'ON' } },
-  { type: 'switch', name: 'brightness', property: 'brightness', deviceType: dimmerSwitch, cluster: LevelControl.id, attribute: 'currentLevel', converter: (value) => { return Math.max(1, Math.min(254, value)) } },
+  { type: 'switch', name: 'state', property: 'state', deviceType: onOffLightSwitch, cluster: OnOff.id, attribute: 'onOff', converter: (value): boolean => { return value === 'ON' } },
+  { type: 'switch', name: 'brightness', property: 'brightness', deviceType: dimmerSwitch, cluster: LevelControl.id, attribute: 'currentLevel', converter: (value): number => { return Math.max(1, Math.min(254, value)) } },
   { type: 'switch', name: 'color_hs', property: 'color_hs', deviceType: colorDimmerSwitch, cluster: ColorControl.id, attribute: 'colorMode' },
   { type: 'switch', name: 'color_xy', property: 'color_xy', deviceType: colorDimmerSwitch, cluster: ColorControl.id, attribute: 'colorMode' },
   { type: 'switch', name: 'color_temp', property: 'color_temp', deviceType: colorDimmerSwitch, cluster: ColorControl.id, attribute: 'colorMode' },
-  { type: 'outlet', name: 'state', property: 'state', deviceType: onOffPlugInUnit, cluster: OnOff.id, attribute: 'onOff', converter: (value) => { return value === 'ON' } },
-  { type: 'outlet', name: 'brightness', property: 'brightness', deviceType: dimmablePlugInUnit, cluster: LevelControl.id, attribute: 'currentLevel', converter: (value) => { return Math.max(1, Math.min(254, value)) } },
-  { type: 'light', name: 'state', property: 'state', deviceType: onOffLight, cluster: OnOff.id, attribute: 'onOff', converter: (value) => { return value === 'ON' } },
-  { type: 'light', name: 'brightness', property: 'brightness', deviceType: dimmableLight, cluster: LevelControl.id, attribute: 'currentLevel', converter: (value) => { return Math.max(1, Math.min(254, value)) } },
+  { type: 'outlet', name: 'state', property: 'state', deviceType: onOffPlugInUnit, cluster: OnOff.id, attribute: 'onOff', converter: (value): boolean => { return value === 'ON' } },
+  { type: 'outlet', name: 'brightness', property: 'brightness', deviceType: dimmablePlugInUnit, cluster: LevelControl.id, attribute: 'currentLevel', converter: (value): number => { return Math.max(1, Math.min(254, value)) } },
+  { type: 'light', name: 'state', property: 'state', deviceType: onOffLight, cluster: OnOff.id, attribute: 'onOff', converter: (value): boolean => { return value === 'ON' } },
+  { type: 'light', name: 'brightness', property: 'brightness', deviceType: dimmableLight, cluster: LevelControl.id, attribute: 'currentLevel', converter: (value): number => { return Math.max(1, Math.min(254, value)) } },
   { type: 'light', name: 'color_hs', property: 'color_hs', deviceType: extendedColorLight, cluster: ColorControl.id, attribute: 'colorMode' },
   { type: 'light', name: 'color_xy', property: 'color_xy', deviceType: extendedColorLight, cluster: ColorControl.id, attribute: 'colorMode' },
   { type: 'light', name: 'color_temp', property: 'color_temp', deviceType: colorTemperatureLight, cluster: ColorControl.id, attribute: 'colorMode' },
@@ -1531,63 +1637,63 @@ const z2ms: ZigbeeToMatter[] = [
   { type: 'cover', name: 'moving', property: 'moving', deviceType: windowCovering, cluster: WindowCovering.id, attribute: 'operationalStatus' },
   { type: 'cover', name: 'motor_state', property: 'motor_state', deviceType: windowCovering, cluster: WindowCovering.id, attribute: 'operationalStatus' },
   { type: 'cover', name: 'position', property: 'position', deviceType: windowCovering, cluster: WindowCovering.id, attribute: 'currentPositionLiftPercent100ths' },
-  { type: 'lock', name: 'state', property: 'state', deviceType: doorLock, cluster: DoorLock.id, attribute: 'lockState', converter: (value) => { return value === 'LOCK' ? DoorLock.LockState.Locked : DoorLock.LockState.Unlocked } },
-  { type: 'climate', name: 'local_temperature', property: 'local_temperature', deviceType: thermostat, cluster: Thermostat.id, attribute: 'localTemperature', converter: (value) => { return Math.max(-5000, Math.min(5000, value * 100)) } },
+  { type: 'lock', name: 'state', property: 'state', deviceType: doorLock, cluster: DoorLock.id, attribute: 'lockState', converter: (value): DoorLock.LockState => { return value === 'LOCK' ? DoorLock.LockState.Locked : DoorLock.LockState.Unlocked } },
+  { type: 'climate', name: 'local_temperature', property: 'local_temperature', deviceType: thermostat, cluster: Thermostat.id, attribute: 'localTemperature', converter: (value): number => { return Math.max(-5000, Math.min(5000, value * 100)) } },
   { type: 'climate', name: 'current_heating_setpoint', property: 'current_heating_setpoint', deviceType: thermostat, cluster: Thermostat.id, attribute: 'occupiedHeatingSetpoint' },
-  { type: 'climate', name: 'occupied_heating_setpoint', property: 'occupied_heating_setpoint', deviceType: thermostat, cluster: Thermostat.id, attribute: 'occupiedHeatingSetpoint', converter: (value) => { return Math.max(-5000, Math.min(5000, value * 100)) } },
-  { type: 'climate', name: 'occupied_cooling_setpoint', property: 'occupied_cooling_setpoint', deviceType: thermostat, cluster: Thermostat.id, attribute: 'occupiedCoolingSetpoint', converter: (value) => { return Math.max(-5000, Math.min(5000, value * 100)) } },
-  { type: 'climate', name: 'unoccupied_heating_setpoint', property: 'unoccupied_heating_setpoint', deviceType: thermostat, cluster: Thermostat.id, attribute: 'occupiedHeatingSetpoint', converter: (value) => { return Math.max(-5000, Math.min(5000, value * 100)) } },
-  { type: 'climate', name: 'unoccupied_cooling_setpoint', property: 'unoccupied_cooling_setpoint', deviceType: thermostat, cluster: Thermostat.id, attribute: 'occupiedCoolingSetpoint', converter: (value) => { return Math.max(-5000, Math.min(5000, value * 100)) } },
+  { type: 'climate', name: 'occupied_heating_setpoint', property: 'occupied_heating_setpoint', deviceType: thermostat, cluster: Thermostat.id, attribute: 'occupiedHeatingSetpoint', converter: (value): number => { return Math.max(-5000, Math.min(5000, value * 100)) } },
+  { type: 'climate', name: 'occupied_cooling_setpoint', property: 'occupied_cooling_setpoint', deviceType: thermostat, cluster: Thermostat.id, attribute: 'occupiedCoolingSetpoint', converter: (value): number => { return Math.max(-5000, Math.min(5000, value * 100)) } },
+  { type: 'climate', name: 'unoccupied_heating_setpoint', property: 'unoccupied_heating_setpoint', deviceType: thermostat, cluster: Thermostat.id, attribute: 'occupiedHeatingSetpoint', converter: (value): number => { return Math.max(-5000, Math.min(5000, value * 100)) } },
+  { type: 'climate', name: 'unoccupied_cooling_setpoint', property: 'unoccupied_cooling_setpoint', deviceType: thermostat, cluster: Thermostat.id, attribute: 'occupiedCoolingSetpoint', converter: (value): number => { return Math.max(-5000, Math.min(5000, value * 100)) } },
   { type: 'climate', name: 'running_state', property: 'running_state', deviceType: thermostat, cluster: Thermostat.id, attribute: 'thermostatRunningMode', valueLookup: ['idle', '', '', 'cool', 'heat'] },
   { type: 'climate', name: 'system_mode', property: 'system_mode', deviceType: thermostat, cluster: Thermostat.id, attribute: 'systemMode', valueLookup: ['off', 'auto', '', 'cool', 'heat', '', '', 'fan_only'] },
-  { type: 'ac', name: 'state', property: 'state', deviceType: roomAirConditioner, cluster: OnOff.id, attribute: 'onOff', converter: (value) => { return value === 'ON' } },
-  { type: 'ac', name: 'local_temperature', property: 'local_temperature', deviceType: roomAirConditioner, cluster: Thermostat.id, attribute: 'localTemperature', converter: (value) => { return Math.max(-5000, Math.min(5000, value * 100)) } },
-  { type: 'ac', name: 'occupied_heating_setpoint', property: 'occupied_heating_setpoint', deviceType: roomAirConditioner, cluster: Thermostat.id, attribute: 'occupiedHeatingSetpoint', converter: (value) => { return Math.max(-5000, Math.min(5000, value * 100)) } },
-  { type: 'ac', name: 'occupied_cooling_setpoint', property: 'occupied_cooling_setpoint', deviceType: roomAirConditioner, cluster: Thermostat.id, attribute: 'occupiedCoolingSetpoint', converter: (value) => { return Math.max(-5000, Math.min(5000, value * 100)) } },
+  { type: 'ac', name: 'state', property: 'state', deviceType: roomAirConditioner, cluster: OnOff.id, attribute: 'onOff', converter: (value): boolean => { return value === 'ON' } },
+  { type: 'ac', name: 'local_temperature', property: 'local_temperature', deviceType: roomAirConditioner, cluster: Thermostat.id, attribute: 'localTemperature', converter: (value): number => { return Math.max(-5000, Math.min(5000, value * 100)) } },
+  { type: 'ac', name: 'occupied_heating_setpoint', property: 'occupied_heating_setpoint', deviceType: roomAirConditioner, cluster: Thermostat.id, attribute: 'occupiedHeatingSetpoint', converter: (value): number => { return Math.max(-5000, Math.min(5000, value * 100)) } },
+  { type: 'ac', name: 'occupied_cooling_setpoint', property: 'occupied_cooling_setpoint', deviceType: roomAirConditioner, cluster: Thermostat.id, attribute: 'occupiedCoolingSetpoint', converter: (value): number => { return Math.max(-5000, Math.min(5000, value * 100)) } },
   { type: 'ac', name: 'system_mode', property: 'system_mode', deviceType: roomAirConditioner, cluster: Thermostat.id, attribute: 'systemMode', valueLookup: ['', 'auto', '', 'cool', 'heat', '', '', 'fan_only'] },
   { type: 'ac', name: 'fan_mode', property: 'fan_mode', deviceType: roomAirConditioner, cluster: FanControl.id, attribute: 'fanMode', valueLookup: ['off', 'low', 'medium', 'high', 'on', 'auto', 'smart'] },
   { type: 'fan', name: 'mode', property: 'fan_mode', deviceType: fan, cluster: FanControl.id, attribute: 'fanMode', valueLookup: ['off', 'low', 'medium', 'high', 'on', 'auto', 'smart'] },
-  { type: '', name: 'min_temperature_limit', property: 'min_temperature_limit', deviceType: thermostat, cluster: Thermostat.id, attribute: 'minHeatSetpointLimit', converter: (value) => { return Math.max(-5000, Math.min(5000, value * 100)) } },
-  { type: '', name: 'max_temperature_limit', property: 'max_temperature_limit', deviceType: thermostat, cluster: Thermostat.id, attribute: 'maxHeatSetpointLimit', converter: (value) => { return Math.max(-5000, Math.min(5000, value * 100)) } },
-  { type: '', name: 'min_heat_setpoint_limit', property: 'min_heat_setpoint_limit', deviceType: thermostat, cluster: Thermostat.id, attribute: 'minHeatSetpointLimit', converter: (value) => { return Math.max(-5000, Math.min(5000, value * 100)) } },
-  { type: '', name: 'max_heat_setpoint_limit', property: 'max_heat_setpoint_limit', deviceType: thermostat, cluster: Thermostat.id, attribute: 'maxHeatSetpointLimit', converter: (value) => { return Math.max(-5000, Math.min(5000, value * 100)) } },
+  { type: '', name: 'min_temperature_limit', property: 'min_temperature_limit', deviceType: thermostat, cluster: Thermostat.id, attribute: 'minHeatSetpointLimit', converter: (value): number => { return Math.max(-5000, Math.min(5000, value * 100)) } },
+  { type: '', name: 'max_temperature_limit', property: 'max_temperature_limit', deviceType: thermostat, cluster: Thermostat.id, attribute: 'maxHeatSetpointLimit', converter: (value): number => { return Math.max(-5000, Math.min(5000, value * 100)) } },
+  { type: '', name: 'min_heat_setpoint_limit', property: 'min_heat_setpoint_limit', deviceType: thermostat, cluster: Thermostat.id, attribute: 'minHeatSetpointLimit', converter: (value): number => { return Math.max(-5000, Math.min(5000, value * 100)) } },
+  { type: '', name: 'max_heat_setpoint_limit', property: 'max_heat_setpoint_limit', deviceType: thermostat, cluster: Thermostat.id, attribute: 'maxHeatSetpointLimit', converter: (value): number => { return Math.max(-5000, Math.min(5000, value * 100)) } },
 
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  { type: '', name: 'presence', property: 'presence', deviceType: occupancySensor, cluster: OccupancySensing.id, attribute: 'occupancy', converter: (value) => { return { occupied: value as boolean } } },
+  { type: '', name: 'presence', property: 'presence', deviceType: occupancySensor, cluster: OccupancySensing.id, attribute: 'occupancy', converter: (value): { occupied: boolean } => { return { occupied: value as boolean } } },
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  { type: '', name: 'occupancy', property: 'occupancy', deviceType: occupancySensor, cluster: OccupancySensing.id, attribute: 'occupancy', converter: (value) => { return { occupied: value as boolean } } },
-  { type: '', name: 'illuminance', property: 'illuminance', deviceType: lightSensor, cluster: IlluminanceMeasurement.id, attribute: 'measuredValue', converter: (value) => { return Math.round(Math.max(Math.min(10000 * Math.log10(value), 0xfffe), 0)) } },
-  { type: '', name: 'contact', property: 'contact', deviceType: contactSensor, cluster: BooleanState.id, attribute: 'stateValue', converter: (value) => { return value } },
-  { type: '', name: 'water_leak', property: 'water_leak', deviceType: waterLeakDetector, cluster: BooleanState.id, attribute: 'stateValue', converter: (value) => { return value } },
-  { type: '', name: 'rain', property: 'rain', deviceType: rainSensor, cluster: BooleanState.id, attribute: 'stateValue', converter: (value) => { return value } },
-  { type: '', name: 'vibration', property: 'vibration', deviceType: contactSensor, cluster: BooleanState.id, attribute: 'stateValue', converter: (value) => { return !value } },
-  { type: '', name: 'smoke', property: 'smoke', deviceType: smokeCoAlarm, cluster: SmokeCoAlarm.id, attribute: 'smokeState', converter: (value) => { return value ? SmokeCoAlarm.AlarmState.Critical : SmokeCoAlarm.AlarmState.Normal } },
-  { type: '', name: 'carbon_monoxide', property: 'carbon_monoxide', deviceType: contactSensor, cluster: BooleanState.id, attribute: 'stateValue', converter: (value) => { return !value } },
-  { type: '', name: 'temperature', property: 'temperature', deviceType: temperatureSensor, cluster: TemperatureMeasurement.id, attribute: 'measuredValue', converter: (value) => { return Math.round(value * 100) } },
-  { type: '', name: 'humidity', property: 'humidity', deviceType: humiditySensor, cluster: RelativeHumidityMeasurement.id, attribute: 'measuredValue', converter: (value) => { return Math.round(value * 100) } },
-  { type: '', name: 'soil_moisture', property: 'soil_moisture', deviceType: humiditySensor, cluster: RelativeHumidityMeasurement.id, attribute: 'measuredValue', converter: (value) => { return Math.round(value * 100) } },
-  { type: '', name: 'pressure', property: 'pressure', deviceType: pressureSensor, cluster: PressureMeasurement.id, attribute: 'measuredValue', converter: (value) => { return value } },
+  { type: '', name: 'occupancy', property: 'occupancy', deviceType: occupancySensor, cluster: OccupancySensing.id, attribute: 'occupancy', converter: (value): { occupied: boolean } => { return { occupied: value as boolean } } },
+  { type: '', name: 'illuminance', property: 'illuminance', deviceType: lightSensor, cluster: IlluminanceMeasurement.id, attribute: 'measuredValue', converter: (value): number => { return Math.round(Math.max(Math.min(10000 * Math.log10(value), 0xfffe), 0)) } },
+  { type: '', name: 'contact', property: 'contact', deviceType: contactSensor, cluster: BooleanState.id, attribute: 'stateValue', converter: (value): unknown => { return value } },
+  { type: '', name: 'water_leak', property: 'water_leak', deviceType: waterLeakDetector, cluster: BooleanState.id, attribute: 'stateValue', converter: (value): unknown => { return value } },
+  { type: '', name: 'rain', property: 'rain', deviceType: rainSensor, cluster: BooleanState.id, attribute: 'stateValue', converter: (value): unknown => { return value } },
+  { type: '', name: 'vibration', property: 'vibration', deviceType: contactSensor, cluster: BooleanState.id, attribute: 'stateValue', converter: (value): boolean => { return !value } },
+  { type: '', name: 'smoke', property: 'smoke', deviceType: smokeCoAlarm, cluster: SmokeCoAlarm.id, attribute: 'smokeState', converter: (value): SmokeCoAlarm.AlarmState => { return value ? SmokeCoAlarm.AlarmState.Critical : SmokeCoAlarm.AlarmState.Normal } },
+  { type: '', name: 'carbon_monoxide', property: 'carbon_monoxide', deviceType: contactSensor, cluster: BooleanState.id, attribute: 'stateValue', converter: (value): boolean => { return !value } },
+  { type: '', name: 'temperature', property: 'temperature', deviceType: temperatureSensor, cluster: TemperatureMeasurement.id, attribute: 'measuredValue', converter: (value): number => { return Math.round(value * 100) } },
+  { type: '', name: 'humidity', property: 'humidity', deviceType: humiditySensor, cluster: RelativeHumidityMeasurement.id, attribute: 'measuredValue', converter: (value): number => { return Math.round(value * 100) } },
+  { type: '', name: 'soil_moisture', property: 'soil_moisture', deviceType: humiditySensor, cluster: RelativeHumidityMeasurement.id, attribute: 'measuredValue', converter: (value): number => { return Math.round(value * 100) } },
+  { type: '', name: 'pressure', property: 'pressure', deviceType: pressureSensor, cluster: PressureMeasurement.id, attribute: 'measuredValue', converter: (value): unknown => { return value } },
   { type: '', name: 'air_quality', property: 'air_quality', deviceType: airQualitySensor, cluster: AirQuality.id, attribute: 'airQuality', valueLookup: ['unknown', 'excellent', 'good', 'moderate', 'poor', 'unhealthy', 'out_of_range'] },
-  { type: '', name: 'voc', property: 'voc', deviceType: airQualitySensor, cluster: TotalVolatileOrganicCompoundsConcentrationMeasurement.id, attribute: 'measuredValue', converter: (value) => { return Math.min(65535, value) } },
-  { type: '', name: 'co', property: 'co', deviceType: airQualitySensor, cluster: CarbonMonoxideConcentrationMeasurement.id, attribute: 'measuredValue', converter: (value) => { return Math.round(value) } },
-  { type: '', name: 'co2', property: 'co2', deviceType: airQualitySensor, cluster: CarbonDioxideConcentrationMeasurement.id, attribute: 'measuredValue', converter: (value) => { return Math.round(value) } },
-  { type: '', name: 'formaldehyd', property: 'formaldehyd', deviceType: airQualitySensor, cluster: FormaldehydeConcentrationMeasurement.id, attribute: 'measuredValue', converter: (value) => { return Math.round(value) } },
-  { type: '', name: 'pm1', property: 'pm1', deviceType: airQualitySensor, cluster: Pm1ConcentrationMeasurement.id, attribute: 'measuredValue', converter: (value) => { return Math.round(value) } },
-  { type: '', name: 'pm25', property: 'pm25', deviceType: airQualitySensor, cluster: Pm25ConcentrationMeasurement.id, attribute: 'measuredValue', converter: (value) => { return Math.round(value) } },
-  { type: '', name: 'pm10', property: 'pm10', deviceType: airQualitySensor, cluster: Pm10ConcentrationMeasurement.id, attribute: 'measuredValue', converter: (value) => { return Math.round(value) } },
-  { type: '', name: 'cpu_temperature', property: 'temperature', deviceType: temperatureSensor, cluster: TemperatureMeasurement.id, attribute: 'measuredValue', converter: (value) => { return Math.round(value * 100) } },
-  { type: '', name: 'device_temperature', property: 'device_temperature', deviceType: temperatureSensor, cluster: TemperatureMeasurement.id, attribute: 'measuredValue', converter: (value) => { return Math.round(value * 100) } },
-  { type: '', name: '', property: 'battery', deviceType: powerSource, cluster: PowerSource.id, attribute: 'batPercentRemaining', converter: (value) => { return Math.round(value * 2) } },
-  { type: '', name: '', property: 'battery_low', deviceType: powerSource, cluster: PowerSource.id, attribute: 'batChargeLevel', converter: (value) => { return value === true ? PowerSource.BatChargeLevel.Critical : PowerSource.BatChargeLevel.Ok } },
-  { type: '', name: '', property: 'battery_voltage', deviceType: powerSource, cluster: PowerSource.id, attribute: 'batVoltage', converter: (value) => { return value } },
-  { type: '', name: 'total_energy', property: 'total_energy', deviceType: electricalSensor, cluster: ElectricalEnergyMeasurement.id, attribute: 'cumulativeEnergyImported', converter: (value) => { return { energy: Math.round(value * 1000000) } } }, // Added by me: Arye Levin
-  { type: '', name: 'energy', property: 'energy', deviceType: electricalSensor, cluster: ElectricalEnergyMeasurement.id, attribute: 'cumulativeEnergyImported', converter: (value) => { return { energy: Math.round(value * 1000000) } } },
-  { type: '', name: 'total_power', property: 'total_power', deviceType: electricalSensor, cluster: ElectricalPowerMeasurement.id, attribute: 'activePower', converter: (value) => { return Math.round(value * 1000) } },
-  { type: '', name: 'power', property: 'power', deviceType: electricalSensor, cluster: ElectricalPowerMeasurement.id, attribute: 'activePower', converter: (value) => { return Math.round(value * 1000) } },
-  { type: '', name: 'average_voltage', property: 'average_voltage', deviceType: electricalSensor, cluster: ElectricalPowerMeasurement.id, attribute: 'voltage', converter: (value) => { return Math.round(value * 1000) } },
-  { type: '', name: 'voltage', property: 'voltage', deviceType: electricalSensor, cluster: ElectricalPowerMeasurement.id, attribute: 'voltage', converter: (value) => { return Math.round(value * 1000) } },
-  { type: '', name: 'total_current', property: 'total_current', deviceType: electricalSensor, cluster: ElectricalPowerMeasurement.id, attribute: 'activeCurrent', converter: (value) => { return Math.round(value * 1000) } },
-  { type: '', name: 'current', property: 'current', deviceType: electricalSensor, cluster: ElectricalPowerMeasurement.id, attribute: 'activeCurrent', converter: (value) => { return Math.round(value * 1000) } },
+  { type: '', name: 'voc', property: 'voc', deviceType: airQualitySensor, cluster: TotalVolatileOrganicCompoundsConcentrationMeasurement.id, attribute: 'measuredValue', converter: (value): number => { return Math.min(65535, value) } },
+  { type: '', name: 'co', property: 'co', deviceType: airQualitySensor, cluster: CarbonMonoxideConcentrationMeasurement.id, attribute: 'measuredValue', converter: (value): number => { return Math.round(value) } },
+  { type: '', name: 'co2', property: 'co2', deviceType: airQualitySensor, cluster: CarbonDioxideConcentrationMeasurement.id, attribute: 'measuredValue', converter: (value): number => { return Math.round(value) } },
+  { type: '', name: 'formaldehyd', property: 'formaldehyd', deviceType: airQualitySensor, cluster: FormaldehydeConcentrationMeasurement.id, attribute: 'measuredValue', converter: (value): number => { return Math.round(value) } },
+  { type: '', name: 'pm1', property: 'pm1', deviceType: airQualitySensor, cluster: Pm1ConcentrationMeasurement.id, attribute: 'measuredValue', converter: (value): number => { return Math.round(value) } },
+  { type: '', name: 'pm25', property: 'pm25', deviceType: airQualitySensor, cluster: Pm25ConcentrationMeasurement.id, attribute: 'measuredValue', converter: (value): number => { return Math.round(value) } },
+  { type: '', name: 'pm10', property: 'pm10', deviceType: airQualitySensor, cluster: Pm10ConcentrationMeasurement.id, attribute: 'measuredValue', converter: (value): number => { return Math.round(value) } },
+  { type: '', name: 'cpu_temperature', property: 'cpu_temperature', deviceType: temperatureSensor, cluster: TemperatureMeasurement.id, attribute: 'measuredValue', converter: (value): number => { return Math.round(value * 100) } },
+  { type: '', name: 'device_temperature', property: 'device_temperature', deviceType: temperatureSensor, cluster: TemperatureMeasurement.id, attribute: 'measuredValue', converter: (value): number => { return Math.round(value * 100) } },
+  { type: '', name: '', property: 'battery', deviceType: powerSource, cluster: PowerSource.id, attribute: 'batPercentRemaining', converter: (value): number => { return Math.round(value * 2) } },
+  { type: '', name: '', property: 'battery_low', deviceType: powerSource, cluster: PowerSource.id, attribute: 'batChargeLevel', converter: (value): PowerSource.BatChargeLevel => { return value === true ? PowerSource.BatChargeLevel.Critical : PowerSource.BatChargeLevel.Ok } },
+  { type: '', name: '', property: 'battery_voltage', deviceType: powerSource, cluster: PowerSource.id, attribute: 'batVoltage', converter: (value): unknown => { return value } },
+  { type: '', name: 'total_energy', property: 'total_energy', deviceType: electricalSensor, cluster: ElectricalEnergyMeasurement.id, attribute: 'cumulativeEnergyImported', converter: (value): { energy: number } => { return { energy: Math.round(value * 1000000) } } }, // Added by me: Arye Levin
+  { type: '', name: 'energy', property: 'energy', deviceType: electricalSensor, cluster: ElectricalEnergyMeasurement.id, attribute: 'cumulativeEnergyImported', converter: (value): { energy: number } => { return { energy: Math.round(value * 1000000) } } },
+  { type: '', name: 'total_power', property: 'total_power', deviceType: electricalSensor, cluster: ElectricalPowerMeasurement.id, attribute: 'activePower', converter: (value): number => { return Math.round(value * 1000) } }, // Added by me: Arye Levin
+  { type: '', name: 'power', property: 'power', deviceType: electricalSensor, cluster: ElectricalPowerMeasurement.id, attribute: 'activePower', converter: (value): number => { return Math.round(value * 1000) } },
+  { type: '', name: 'average_voltage', property: 'average_voltage', deviceType: electricalSensor, cluster: ElectricalPowerMeasurement.id, attribute: 'voltage', converter: (value): number => { return Math.round(value * 1000) } }, // Added by me: Arye Levin
+  { type: '', name: 'voltage', property: 'voltage', deviceType: electricalSensor, cluster: ElectricalPowerMeasurement.id, attribute: 'voltage', converter: (value): number => { return Math.round(value * 1000) } },
+  { type: '', name: 'total_current', property: 'total_current', deviceType: electricalSensor, cluster: ElectricalPowerMeasurement.id, attribute: 'activeCurrent', converter: (value): number => { return Math.round(value * 1000) } }, // Added by me: Arye Levin
+  { type: '', name: 'current', property: 'current', deviceType: electricalSensor, cluster: ElectricalPowerMeasurement.id, attribute: 'activeCurrent', converter: (value): number => { return Math.round(value * 1000) } },
 ];
 
 /**
@@ -1625,8 +1731,8 @@ export class ZigbeeDevice extends ZigbeeEntity {
     const zigbeeDevice = new ZigbeeDevice(platform, device);
 
     zigbeeDevice.serial = device.ieee_address;
-    if (zigbeeDevice.platform.postfix !== '') {
-      zigbeeDevice.serial = `${zigbeeDevice.serial}-${zigbeeDevice.platform.postfix}`.slice(0, 32);
+    if (zigbeeDevice.platform.config.postfix !== '') {
+      zigbeeDevice.serial = `${zigbeeDevice.serial}-${zigbeeDevice.platform.config.postfix}`.slice(0, 32);
     }
 
     // Set Coordinator and dedicated routers
@@ -1665,7 +1771,7 @@ export class ZigbeeDevice extends ZigbeeEntity {
       return zigbeeDevice;
     }
 
-    if (!platform.featureBlackList?.includes('scenes') && !platform.deviceFeatureBlackList[device.friendly_name]?.includes('scenes')) {
+    if (!platform.config.featureBlackList?.includes('scenes') && !platform.config.deviceFeatureBlackList[device.friendly_name]?.includes('scenes')) {
       for (const [key, endpoint] of Object.entries(device.endpoints)) {
         for (const scene of Object.values(endpoint.scenes)) {
           zigbeeDevice.log.debug(`***Device ${dn}${device.friendly_name}${rs}${db} endpoint ${CYAN}${key}${db} scene ${CYAN}${scene.name}${db} id ${CYAN}${scene.id}${db}`);
@@ -1749,17 +1855,18 @@ export class ZigbeeDevice extends ZigbeeEntity {
       value_maxs.push(option.value_max ?? Number.NaN);
       values.push(option.values ? option.values.join('|') : '');
     });
-    if (platform.switchList.includes(device.friendly_name)) {
+    const binaryModifier = zigbeeDevice.getBinaryModifier();
+    if (platform.config.switchList.includes(device.friendly_name)) {
       types.forEach((type, index) => {
         types[index] = type === 'light' ? 'switch' : type;
       });
     }
-    if (platform.lightList.includes(device.friendly_name)) {
+    if (platform.config.lightList.includes(device.friendly_name)) {
       types.forEach((type, index) => {
         types[index] = type === 'switch' ? 'light' : type;
       });
     }
-    if (platform.outletList.includes(device.friendly_name)) {
+    if (platform.config.outletList.includes(device.friendly_name)) {
       types.forEach((type, index) => {
         types[index] = type === 'switch' || type === 'light' ? 'outlet' : type;
       });
@@ -1794,9 +1901,9 @@ export class ZigbeeDevice extends ZigbeeEntity {
     }
 
     // Set the global and device based feature blacklist
-    if (platform.featureBlackList) zigbeeDevice.ignoreFeatures = [...zigbeeDevice.ignoreFeatures, ...platform.featureBlackList];
-    if (platform.deviceFeatureBlackList[device.friendly_name])
-      zigbeeDevice.ignoreFeatures = [...zigbeeDevice.ignoreFeatures, ...platform.deviceFeatureBlackList[device.friendly_name]];
+    if (platform.config.featureBlackList) zigbeeDevice.ignoreFeatures = [...zigbeeDevice.ignoreFeatures, ...platform.config.featureBlackList];
+    if (platform.config.deviceFeatureBlackList[device.friendly_name])
+      zigbeeDevice.ignoreFeatures = [...zigbeeDevice.ignoreFeatures, ...platform.config.deviceFeatureBlackList[device.friendly_name]];
 
     // Added by me: Arye Levin
     // Commeneted since we want to listen to those properties and make sure they're always on...
@@ -1845,11 +1952,14 @@ export class ZigbeeDevice extends ZigbeeEntity {
     }
 
     for (const [index, name] of names.entries()) {
-      if (platform.featureBlackList.includes(name) || platform.featureBlackList.includes(properties[index])) {
+      if (platform.config.featureBlackList.includes(name) || platform.config.featureBlackList.includes(properties[index])) {
         zigbeeDevice.log.debug(`Device ${zigbeeDevice.en}${device.friendly_name}${db} feature ${name} property ${properties[index]} is globally blacklisted`);
         continue;
       }
-      if (platform.deviceFeatureBlackList[device.friendly_name]?.includes(name) || platform.deviceFeatureBlackList[device.friendly_name]?.includes(properties[index])) {
+      if (
+        platform.config.deviceFeatureBlackList[device.friendly_name]?.includes(name) ||
+        platform.config.deviceFeatureBlackList[device.friendly_name]?.includes(properties[index])
+      ) {
         zigbeeDevice.log.debug(`Device ${zigbeeDevice.en}${device.friendly_name}${db} feature ${name} property ${properties[index]} is blacklisted`);
         continue;
       }
@@ -1887,7 +1997,17 @@ export class ZigbeeDevice extends ZigbeeEntity {
       const value_min = value_mins[index];
       const value_max = value_maxs[index];
       const value = values[index];
-      const z2m = z2ms.find((z2m) => z2m.type === type && z2m.name === name);
+      // Keep the original Zigbee type; the modifier changes only its Matter exposure.
+      if (binaryModifier && type === 'switch' && name !== 'state') continue;
+      let z2m = z2ms.find((z2m) => z2m.type === type && z2m.name === name);
+      if (z2m && binaryModifier && type === 'switch') {
+        z2m = {
+          ...z2m,
+          deviceType: binaryDeviceType(binaryModifier),
+          cluster: binaryModifier === 'valve' ? ValveConfigurationAndControl.id : OnOff.id,
+          attribute: binaryModifier === 'valve' ? 'currentState' : 'onOff',
+        };
+      }
       if (z2m) {
         zigbeeDevice.log.debug(
           `Device ${zigbeeDevice.ien}${device.friendly_name}${rs}${db} endpoint: ${zb}${endpoint}${db} type: ${zb}${type}${db} property: ${zb}${name}${db} => deviceType: ${z2m.deviceType?.name} cluster: ${z2m.cluster} attribute: ${z2m.attribute}`,
@@ -1895,7 +2015,7 @@ export class ZigbeeDevice extends ZigbeeEntity {
         zigbeeDevice.propertyMap.set(property, { name, type, endpoint, category, description, label, unit, value_min, value_max, values: value });
         const endpointToConsider = hasOneOnlyEndpoint ? '' : endpoint;
         if (endpointToConsider === '') {
-          /* prettier-ignore */
+          /* oxfmt-ignore */
           if (zigbeeDevice.mutableDevice.has(endpointToConsider)) {
             zigbeeDevice.mutableDevice.get(endpointToConsider)?.deviceTypes.push(z2m.deviceType);
             zigbeeDevice.mutableDevice.get(endpointToConsider)?.clusterServersIds.push(...z2m.deviceType.requiredServerClusters);
@@ -1903,7 +2023,7 @@ export class ZigbeeDevice extends ZigbeeEntity {
           } else { zigbeeDevice.mutableDevice.set(endpointToConsider, { tagList: [], deviceTypes: [z2m.deviceType], clusterServersIds: [...z2m.deviceType.requiredServerClusters, ClusterId(z2m.cluster)], clusterServersOptions: [], clusterClientsIds: [], clusterClientsOptions: [] });
           }
         } else {
-          const tagList: { mfgCode: VendorId | null; namespaceId: number; tag: number; label?: string | null }[] = [];
+          const tagList: Semtag[] = [];
           if (endpoint === 'l1') tagList.push({ mfgCode: null, namespaceId: CommonNumberTag.One.namespaceId, tag: CommonNumberTag.One.tag, label: 'endpoint ' + endpoint });
           if (endpoint === 'l2') tagList.push({ mfgCode: null, namespaceId: CommonNumberTag.Two.namespaceId, tag: CommonNumberTag.Two.tag, label: 'endpoint ' + endpoint });
           if (endpoint === 'l3') tagList.push({ mfgCode: null, namespaceId: CommonNumberTag.Three.namespaceId, tag: CommonNumberTag.Three.tag, label: 'endpoint ' + endpoint });
@@ -1911,7 +2031,7 @@ export class ZigbeeDevice extends ZigbeeEntity {
           if (endpoint === 'l5') tagList.push({ mfgCode: null, namespaceId: CommonNumberTag.Five.namespaceId, tag: CommonNumberTag.Five.tag, label: 'endpoint ' + endpoint });
           if (endpoint === 'l6') tagList.push({ mfgCode: null, namespaceId: CommonNumberTag.Six.namespaceId, tag: CommonNumberTag.Six.tag, label: 'endpoint ' + endpoint });
           tagList.push({ mfgCode: null, namespaceId: SwitchesTag.Custom.namespaceId, tag: SwitchesTag.Custom.tag, label: 'endpoint ' + endpoint });
-          /* prettier-ignore */
+          /* oxfmt-ignore */
           if (zigbeeDevice.mutableDevice.has(endpoint)) {
             zigbeeDevice.mutableDevice.get(endpoint)?.deviceTypes.push(z2m.deviceType);
             zigbeeDevice.mutableDevice.get(endpoint)?.clusterServersIds.push(...z2m.deviceType.requiredServerClusters, ClusterId(z2m.cluster));
@@ -1983,7 +2103,7 @@ export class ZigbeeDevice extends ZigbeeEntity {
             });
             zigbeeDevice.log.info(`-- Button ${buttonActionsData.switchNo}: ${hk}${supportedActionsDescriptions[action.actionName]}${nf} <=> ${zb}${action.actionItem}${nf}`);
           }
-          const tagList: { mfgCode: VendorId | null; namespaceId: number; tag: number; label?: string | null }[] = [];
+          const tagList: Semtag[] = [];
           tagList.push({ mfgCode: null, namespaceId: SwitchesTag.Custom.namespaceId, tag: SwitchesTag.Custom.tag, label: 'switch_' + buttonActionsData.switchNo });
           zigbeeDevice.mutableDevice.set('switch_' + buttonActionsData.switchNo, {
             tagList,
@@ -1994,48 +2114,6 @@ export class ZigbeeDevice extends ZigbeeEntity {
             clusterClientsOptions: [],
           });
         }
-        // End of Added by me: Arye Levin
-        // const switchMap = ['Single Press', 'Double Press', 'Long Press  '];
-        // const triggerMap = ['Single', 'Double', 'Long'];
-        // let count = 1;
-        // if (zigbeeDevice.actions.length <= 3) {
-        //   const actionsMap: string[] = [];
-        //   for (let a = 0; a < zigbeeDevice.actions.length; a++) {
-        //     actionsMap.push(zigbeeDevice.actions[a]);
-        //     zigbeeDevice.propertyMap.set('action_' + actionsMap[a], { name, type: '', endpoint: 'switch_' + count, action: triggerMap[a] });
-        //     zigbeeDevice.log.info(`-- Button ${count}: ${hk}${switchMap[a]}${nf} <=> ${zb}${actionsMap[a]}${nf}`);
-        //   }
-        //   const tagList: { mfgCode: VendorId | null; namespaceId: number; tag: number; label?: string | null }[] = [];
-        //   tagList.push({ mfgCode: null, namespaceId: SwitchesTag.Custom.namespaceId, tag: SwitchesTag.Custom.tag, label: 'switch_' + count });
-        //   zigbeeDevice.mutableDevice.set('switch_' + count, {
-        //     tagList,
-        //     deviceTypes: [genericSwitch],
-        //     clusterServersIds: [...genericSwitch.requiredServerClusters],
-        //     clusterServersOptions: [],
-        //     clusterClientsIds: [],
-        //     clusterClientsOptions: [],
-        //   });
-        // } else {
-        //   for (let i = 0; i < zigbeeDevice.actions.length; i += 3) {
-        //     const actionsMap: string[] = [];
-        //     for (let a = i; a < i + 3 && a < zigbeeDevice.actions.length; a++) {
-        //       actionsMap.push(zigbeeDevice.actions[a]);
-        //       zigbeeDevice.propertyMap.set('action_' + actionsMap[a - i], { name, type: '', endpoint: 'switch_' + count, action: triggerMap[a - i] });
-        //       zigbeeDevice.log.info(`-- Button ${count}: ${hk}${switchMap[a - i]}${nf} <=> ${zb}${actionsMap[a - i]}${nf}`);
-        //     }
-        //     const tagList: { mfgCode: VendorId | null; namespaceId: number; tag: number; label?: string | null }[] = [];
-        //     tagList.push({ mfgCode: null, namespaceId: SwitchesTag.Custom.namespaceId, tag: SwitchesTag.Custom.tag, label: 'switch_' + count });
-        //     zigbeeDevice.mutableDevice.set('switch_' + count, {
-        //       tagList,
-        //       deviceTypes: [genericSwitch],
-        //       clusterServersIds: [...genericSwitch.requiredServerClusters],
-        //       clusterServersOptions: [],
-        //       clusterClientsIds: [],
-        //       clusterClientsOptions: [],
-        //     });
-        //     count++;
-        //   }
-        // }
         if (zigbeeDevice.composedType === '') zigbeeDevice.composedType = 'button';
       }
     }
@@ -2043,7 +2121,7 @@ export class ZigbeeDevice extends ZigbeeEntity {
     // Added by me: Arye Levin
     if (device.model_id === 'lumi.switch.n4acn4') {
       for (let sceneNo = 1; sceneNo <= 6; sceneNo++) {
-        const tagList: { mfgCode: VendorId | null; namespaceId: number; tag: number; label?: string | null }[] = [];
+        const tagList: Semtag[] = [];
         tagList.push({ mfgCode: null, namespaceId: SwitchesTag.Custom.namespaceId, tag: SwitchesTag.Custom.tag, label: 'switch_' + sceneNo });
         zigbeeDevice.mutableDevice.set('switch_' + sceneNo, {
           tagList,
@@ -2109,6 +2187,8 @@ export class ZigbeeDevice extends ZigbeeEntity {
 
     // Add PowerSource cluster
     zigbeeDevice.addPowerSource();
+    // Defensive: PowerSource is added by addPowerSource() and the z2ms battery entries have no name, so they never add it
+    /* v8 ignore next 3 */
     if (mainEndpoint.clusterServersIds.includes(PowerSource.id)) {
       mainEndpoint.clusterServersIds.splice(mainEndpoint.clusterServersIds.indexOf(PowerSource.id), 1);
     }
@@ -2121,23 +2201,32 @@ export class ZigbeeDevice extends ZigbeeEntity {
         deviceClusterServersIdMap.set(clusterServer, clusterServer);
       });
       const deviceClusterServersObjMap = new Map<ClusterId, BehaviorOptions>();
+      // Unimplemented: clusterServersOptions is never populated
+      /* v8 ignore start */
       device.clusterServersOptions.forEach((clusterServer) => {
         deviceClusterServersIdMap.delete(clusterServer.clusterId);
         deviceClusterServersObjMap.set(clusterServer.clusterId, clusterServer);
       });
+      /* v8 ignore stop */
       device.clusterServersIds = Array.from(deviceClusterServersIdMap.values());
       device.clusterServersOptions = Array.from(deviceClusterServersObjMap.values());
 
       // Filter out duplicate client clusters and client clusters objects. Remove the cluster client id when a cluster client object is present.
       const deviceClusterClientsIdMap = new Map<ClusterId, ClusterId>();
+      // Unimplemented: clusterClientsIds is never populated
+      /* v8 ignore start */
       device.clusterClientsIds.forEach((clusterClient) => {
         deviceClusterClientsIdMap.set(clusterClient, clusterClient);
       });
+      /* v8 ignore stop */
       const deviceClusterClientsObjMap = new Map<ClusterId, BehaviorOptions>();
+      // Unimplemented: clusterClientsOptions is never populated
+      /* v8 ignore start */
       device.clusterClientsOptions.forEach((clusterClient) => {
         deviceClusterClientsIdMap.delete(clusterClient.clusterId);
         deviceClusterClientsObjMap.set(clusterClient.clusterId, clusterClient);
       });
+      /* v8 ignore stop */
       device.clusterClientsIds = Array.from(deviceClusterClientsIdMap.values());
       device.clusterClientsOptions = Array.from(deviceClusterClientsObjMap.values());
 
@@ -2242,6 +2331,12 @@ export class ZigbeeDevice extends ZigbeeEntity {
     //   mainEndpoint.clusterServersIds = mainEndpoint.clusterServersIds.filter((id) => id !== ElectricalEnergyMeasurement.id);
     // }
 
+    // Create a binary valve with auto-close, then remove its cluster id so addClusterServers() does not replace it with the default Level-enabled valve.
+    if (mainEndpoint.deviceTypes.some((type) => type.code === waterValve.code)) {
+      createBinaryValve(zigbeeDevice.bridgedDevice);
+      mainEndpoint.clusterServersIds = mainEndpoint.clusterServersIds.filter((id) => id !== ValveConfigurationAndControl.id);
+    }
+
     // Add the cluster ids to the main endpoint
     zigbeeDevice.bridgedDevice.addClusterServers(mainEndpoint.clusterServersIds);
     zigbeeDevice.bridgedDevice.addRequiredClusters();
@@ -2263,6 +2358,28 @@ export class ZigbeeDevice extends ZigbeeEntity {
         { tagList: device.tagList },
         zigbeeDevice.log.logLevel === LogLevel.DEBUG,
       );
+
+      if (device.deviceTypes.some((type) => type.code === waterValve.code)) {
+        const child = zigbeeDevice.bridgedDevice.addChildDeviceType(
+          endpoint,
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+          device.deviceTypes as AtLeastOne<DeviceTypeDefinition>,
+          { tagList: device.tagList },
+          zigbeeDevice.log.logLevel === LogLevel.DEBUG,
+        );
+        createBinaryValve(child);
+        child.addClusterServers(device.clusterServersIds.filter((id) => id !== ValveConfigurationAndControl.id));
+        child.addRequiredClusters();
+        continue;
+      }
+      zigbeeDevice.bridgedDevice?.addChildDeviceTypeWithClusterServer(
+        endpoint,
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+        device.deviceTypes as AtLeastOne<DeviceTypeDefinition>,
+        childClusterServersIds,
+        { tagList: device.tagList },
+        zigbeeDevice.log.logLevel === LogLevel.DEBUG,
+      );
       if (hasPower) child?.createDefaultElectricalPowerMeasurementClusterServer(null, null, 0);
       // if (hasEnergy) child?.createDefaultElectricalEnergyMeasurementClusterServer(0);
     }
@@ -2276,6 +2393,8 @@ export class ZigbeeDevice extends ZigbeeEntity {
     // Log properties
     zigbeeDevice.logPropertyMap();
 
+    zigbeeDevice.subscribeBinaryAttributes();
+
     // Add command handlers
 
     if (zigbeeDevice.bridgedDevice.hasClusterServer(Identify.id)) {
@@ -2285,13 +2404,13 @@ export class ZigbeeDevice extends ZigbeeEntity {
       });
     }
 
-    if (zigbeeDevice.bridgedDevice.hasClusterServer(OnOff.id)) {
+    if (zigbeeDevice.bridgedDevice.hasClusterServer(OnOff.id) && !zigbeeDevice.bridgedDevice.deviceTypes.has(pump.code)) {
       zigbeeDevice.bridgedDevice.addCommandHandler('on', zigbeeDevice.onCommandHandler.bind(zigbeeDevice));
       zigbeeDevice.bridgedDevice.addCommandHandler('off', zigbeeDevice.offCommandHandler.bind(zigbeeDevice));
       zigbeeDevice.bridgedDevice.addCommandHandler('toggle', zigbeeDevice.toggleCommandHandler.bind(zigbeeDevice));
     }
     for (const child of zigbeeDevice.bridgedDevice.getChildEndpoints()) {
-      if (child.hasClusterServer(OnOff.id)) {
+      if (child.hasClusterServer(OnOff.id) && !child.deviceTypes.has(pump.code)) {
         child.addCommandHandler('on', zigbeeDevice.onCommandHandler.bind(zigbeeDevice));
         child.addCommandHandler('off', zigbeeDevice.offCommandHandler.bind(zigbeeDevice));
         child.addCommandHandler('toggle', zigbeeDevice.toggleCommandHandler.bind(zigbeeDevice));
@@ -2352,7 +2471,6 @@ export class ZigbeeDevice extends ZigbeeEntity {
         attributes.operationalStatus = {
           global: WindowCovering.MovementStatus.Stopped,
           lift: WindowCovering.MovementStatus.Stopped,
-          tilt: WindowCovering.MovementStatus.Stopped,
         };
         /*
         if (zigbeeDevice.propertyMap.has('position'))
@@ -2367,7 +2485,6 @@ export class ZigbeeDevice extends ZigbeeEntity {
         attributes.operationalStatus = {
           global: WindowCovering.MovementStatus.Stopped,
           lift: WindowCovering.MovementStatus.Stopped,
-          tilt: WindowCovering.MovementStatus.Stopped,
         };
         /*
         if (zigbeeDevice.propertyMap.has('position'))
@@ -2381,7 +2498,6 @@ export class ZigbeeDevice extends ZigbeeEntity {
         attributes.operationalStatus = {
           global: WindowCovering.MovementStatus.Stopped,
           lift: WindowCovering.MovementStatus.Stopped,
-          tilt: WindowCovering.MovementStatus.Stopped,
         };
         zigbeeDevice.publishCommand('stopMotion', device.friendly_name, { state: 'STOP' });
       });
@@ -2393,7 +2509,6 @@ export class ZigbeeDevice extends ZigbeeEntity {
         attributes.operationalStatus = {
           global: WindowCovering.MovementStatus.Stopped,
           lift: WindowCovering.MovementStatus.Stopped,
-          tilt: WindowCovering.MovementStatus.Stopped,
         };
         /*
         if (zigbeeDevice.propertyMap.has('position'))
