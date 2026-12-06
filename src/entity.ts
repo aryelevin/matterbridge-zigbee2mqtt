@@ -1964,7 +1964,7 @@ export class ZigbeeDevice extends ZigbeeEntity {
         continue;
       }
       // Added by me: Arye Levin
-      if (platform.config.powerMeterAlwaysOnDevices[device.friendly_name]) {
+      if (platform.config.powerMeterAlwaysOnDevices?.[device.friendly_name]) {
         const listedPropertiesToExclude = platform.config.powerMeterAlwaysOnDevices[device.friendly_name] || [];
         if (!listedPropertiesToExclude.length) {
           if (names[index] === 'state') {
